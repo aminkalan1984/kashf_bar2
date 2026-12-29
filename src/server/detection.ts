@@ -538,7 +538,7 @@ export function consolidate(
   sources: Source[],
   now: number,
 ): Freight[] {
-  const names = new Map(sources.map((source) => [source.id, source.name]));
+  const byId = new Map(sources.map((source) => [source.id, source]));
   const groups = new Map<string, Freight>();
   const result: Freight[] = [];
   for (const row of [...rows].sort(
@@ -557,10 +557,15 @@ export function consolidate(
       info.status === "signal" || info.status === "other"
         ? info.status
         : "load";
-    // Partner boards can offer several identical shipments with independent cancellations.
-    const key = row.source.startsWith("feed:")
-      ? `listing:${row.id}`
-      : `${category}:${info.fingerprint}`;
+    const source = byId.get(row.source);
+    // RSS/Atom may publish a cancellation under a new GUID. Partner boards
+    // update the original listing and can have identical independent loads.
+    let key = `${category}:${info.fingerprint}`;
+    if (row.source.startsWith("feed:"))
+      key =
+        source?.category === "RSS"
+          ? `${row.source}:${key}`
+          : `listing:${row.id}`;
     const previous = groups.get(key);
     const duplicate =
       previous &&
@@ -574,8 +579,7 @@ export function consolidate(
       confirmed: row.verdict === "active",
       copies: 1,
       sourceName:
-        names.get(row.source) ||
-        (row.source === "manual" ? "ثبت دستی" : "فایل تلگرام"),
+        source?.name || (row.source === "manual" ? "ثبت دستی" : "فایل تلگرام"),
     };
     if (item.confirmed && row.reviewed && !info.hardDeadline)
       item.expires = row.reviewed + 12 * hour;

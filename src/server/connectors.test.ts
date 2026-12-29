@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { connectors, fetchConnector, parseConnector } from "./connectors";
+import {
+  connectorMetadata,
+  connectors,
+  fetchConnector,
+  parseConnector,
+} from "./connectors";
 import { discoverSources } from "./discovery";
 import { analyze, consolidate } from "./detection";
 import { buildEntries } from "./webintel";
@@ -247,6 +252,36 @@ describe("opportunity qualification", () => {
       consolidate([{ ...legacy, verdict: "active", reviewed: now }], [], now)[0]
         .confirmed,
     ).toBe(true);
+  });
+
+  it("applies an RSS cancellation under a new GUID within the same feed", () => {
+    const rss = feed("rss");
+    const source = {
+      ...connectorMetadata(rss),
+      enabled: true,
+      checked: now,
+      error: "",
+      count: 2,
+    };
+    const listing = text + " تماس ۰۹۱۲۱۲۳۴۵۶۷";
+    const body = `<rss><channel>${[listing, listing + " لغو شد"]
+      .map(
+        (title, i) =>
+          `<item><guid>${i}</guid><title>${title}</title><link>${url}</link><pubDate>${new Date(now + i * 1000).toISOString()}</pubDate></item>`,
+      )
+      .join("")}</channel></rss>`;
+    const rows = parseConnector(rss, body, now).map((entry) => ({
+      ...record,
+      ...entry,
+      analysis: analyze(entry.text, entry.published, false, null, entry),
+    }));
+    expect(rows.map((row) => row.analysis.status)).toEqual([
+      "active",
+      "closed",
+    ]);
+    expect(consolidate(rows, [source], now + 1000)).toMatchObject([
+      { status: "closed", copies: 2 },
+    ]);
   });
 
   it("limits a partner cancellation to its own listing", () => {
