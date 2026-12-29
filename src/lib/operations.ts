@@ -131,7 +131,11 @@ export function forecast(rows: Freight[], now: number) {
       row.publicationEstimated ||
       row.published >= end ||
       row.published < end - 14 * day ||
-      !(row.confirmed || row.analysis.status === "active") ||
+      !(
+        row.verdict === "active" ||
+        row.confirmed ||
+        row.analysis.status === "active"
+      ) ||
       row.verdict === "other"
     )
       continue;
