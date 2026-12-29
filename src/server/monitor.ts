@@ -1608,7 +1608,10 @@ export async function runStartupSync(): Promise<StartupSyncResult> {
 // oldest scheduled first, without waiting for the one-minute gate.
 export async function synchronizeMany(ids: string[]) {
   await initialize();
-  const unique = [...new Set(ids)].slice(0, 300);
+  const policies = pilot();
+  const unique = [...new Set(ids)]
+    .filter((id) => !policies || policies.has(id))
+    .slice(0, 300);
   if (!unique.length) return { checked: 0, errors: 0, count: 0 };
   const list = await db
     .select()
