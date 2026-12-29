@@ -103,7 +103,7 @@ export class InputError extends Error {}
 export type Entry = Pick<
   RecordItem,
   "source" | "id" | "url" | "published" | "text"
-> & { publicationEstimated?: boolean };
+> & { publicationEstimated?: boolean; updateOnly?: boolean };
 
 // Telegram web collector settings, adapted from kashfe_bar/freightmvp/telegram.py for a
 // scheduled server job: small page budgets per run, resumable cursors in the sources row.
@@ -310,14 +310,17 @@ export async function ingest(entries: Entry[], news = false) {
       ),
     );
   const existing = new Map(known.map((entry) => [entry.id, entry]));
-  const pendingEntries = batch.filter((entry) => {
+  const pendingEntries: Entry[] = [];
+  for (const { updateOnly, ...entry } of batch) {
     const old = existing.get(entry.id);
-    return (
-      !old ||
-      old.text !== entry.text ||
-      (old.estimated !== false && entry.publicationEstimated === false)
-    );
-  });
+    if (
+      (!old && !updateOnly) ||
+      (old &&
+        (old.text !== entry.text ||
+          (old.estimated !== false && entry.publicationEstimated === false)))
+    )
+      pendingEntries.push(entry);
+  }
   if (!pendingEntries.length) return 0;
   const engineResults = news
     ? new Map<string, EngineResult>()
@@ -767,16 +770,15 @@ async function collectTelegram(source: Source, options: CollectOptions = {}) {
       });
   }
 
-  // Feed the freight analyser with the eligible posts. It re-runs on edited text and logs the old text.
-  const entries: Entry[] = saved
-    .filter((row) => row.ingested)
-    .map((row) => ({
-      id: row.id,
-      source: source.id,
-      url: row.url,
-      published: row.published,
-      text: row.text,
-    }));
+  // Reclassify existing messages edited into spam without importing new spam.
+  const entries: Entry[] = saved.map((row) => ({
+    updateOnly: !row.ingested,
+    id: row.id,
+    source: source.id,
+    url: row.url,
+    published: row.published,
+    text: row.text,
+  }));
   const count = await ingest(entries);
   const [stats] = await db
     .select({
@@ -897,15 +899,14 @@ async function storeChannelPosts(
         },
       });
   }
-  const entries: Entry[] = rows
-    .filter((row) => row.ingested)
-    .map((row) => ({
-      id: row.id,
-      source: source.id,
-      url: row.url,
-      published: row.published,
-      text: row.text,
-    }));
+  const entries: Entry[] = rows.map((row) => ({
+    updateOnly: !row.ingested,
+    id: row.id,
+    source: source.id,
+    url: row.url,
+    published: row.published,
+    text: row.text,
+  }));
   const count = await ingest(entries);
   const [stats] = await db
     .select({

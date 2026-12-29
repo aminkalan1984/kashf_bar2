@@ -79,7 +79,12 @@ vi.mock("../../db/index", async () => {
       };
     },
   };
-  return { db };
+  return {
+    db: {
+      ...db,
+      transaction: (work: (tx: typeof db) => Promise<void>) => work(db),
+    },
+  };
 });
 
 const realFetch = globalThis.fetch;
@@ -209,6 +214,22 @@ describe("startup automatic monitoring", () => {
     delete process.env.RUBIKA_BOT_TOKEN;
     resetRubikaState();
     vi.useRealTimers();
+  });
+
+  it("withdraws a post edited into spam without importing new spam", async () => {
+    mock.sources = [sourceRow({ id: "tg:testbar", hiMark: 105, loMark: 1 })];
+    const original = "بار ۲۵ تن میلگرد از اصفهان به بندرعباس";
+    const html = telegramHtml(105, 100).replace(
+      original,
+      "تبلیغات رایگان !!!!!!!",
+    );
+    globalThis.fetch = async () => new Response(html);
+    expect((await runStartupSync()).count).toBe(0);
+    mock.messages = [{ id: "tg:testbar:105", text: original, published: NOW }];
+    expect((await runStartupSync()).count).toBe(1);
+    expect(
+      mock.updates.find((row) => row.table === "messages")?.values,
+    ).toMatchObject({ analysis: { status: "other" }, verdict: null });
   });
 
   it("keeps operator decisions when a page gains a publication date", async () => {
