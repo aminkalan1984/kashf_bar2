@@ -1,3 +1,5 @@
+import { mergeRecords } from "../lib/merge";
+import { useWatch, FleetSearch, Health } from "./Operations";
 import type { Candidate } from "../server/discovery";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -21,6 +23,7 @@ import {
   time,
   type Freight,
   type Snapshot,
+  type RecordPage,
   type Source,
   type Verdict,
 } from "../lib/freight";
@@ -154,6 +157,7 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
         .sort((first, second) => second.published - first.published),
     [snapshot],
   );
+  const { watch, save: saveWatch, alerts, markRead } = useWatch(real, now);
   const sample = mode === "preview" && page !== "sources" && page !== "market";
   const demo = useMemo(
     () =>
@@ -175,6 +179,8 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
         (!scope || scope === item.scope) &&
         (!search || matchSearch(item, search)),
   );
+  if (filter === "review" && page !== "home")
+    visible.sort((a, b) => a.expires - b.expires || b.score - a.score);
   const newest = Math.max(0, ...sources.map((item) => item.checked || 0));
   const heading = {
     home: "داشبورد پایش بار",
@@ -187,7 +193,23 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
 
   async function refresh(signal?: AbortSignal) {
     const version = ++sequence.current;
-    const data = await request<Snapshot>(undefined, signal);
+    const first = await request<RecordPage>({ action: "records" }, signal);
+    const records = first.records;
+    let after = first.next;
+    while (after) {
+      const page = await request<RecordPage>(
+        { action: "records", after },
+        signal,
+      );
+      records.push(...page.records);
+      after = page.next;
+    }
+    const data: Snapshot = {
+      sources: first.sources,
+      now: first.now,
+      approved: first.approved,
+      items: mergeRecords(records, first.sources, first.now),
+    };
     if (
       !Array.isArray(data.items) ||
       !Array.isArray(data.sources) ||
@@ -523,7 +545,11 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
               aria-label="اعلان‌ها"
             >
               <Bell />
-              {!!(pending.length || failed.length) && <i />}
+              {!!(
+                pending.length ||
+                failed.length ||
+                (!sample && alerts.length)
+              ) && <i />}
             </button>
             <button
               className="help"
@@ -638,11 +664,15 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
             {error}
           </div>
         )}
-        {snapshot.truncated && !sample && (
-          <div className="warning">
-            نمایش محدود به ۳۰۰۰ پیام با اولویت نشان‌شده‌ها و فرصت‌های جاری است.
-          </div>
+        {!sample && page === "list" && (
+          <FleetSearch
+            watch={watch}
+            save={saveWatch}
+            open={open}
+            approved={!!snapshot.approved}
+          />
         )}
+        {page === "sources" && <Health />}
         {!sample && ready && !real.length && page === "home" && (
           <div className="notice">
             هنوز پیامی برای تحلیل وارد نشده است.{" "}
@@ -808,6 +838,23 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
               <button className="outline" onClick={() => toList("review")}>
                 {fa(pending.length)} تقاضا در انتظار بررسی
               </button>
+              {!sample && alerts.length > 0 && (
+                <>
+                  <button className="outline" onClick={markRead}>
+                    خواندم · {fa(alerts.length)} اعلان مسیر
+                  </button>
+                  {alerts.map((item) => (
+                    <button
+                      key={item.id}
+                      className="outline"
+                      onClick={() => open(item)}
+                    >
+                      {item.status === "closed" ? "بسته شد" : "بار فعال"} ·{" "}
+                      {item.origin} ← {item.destination} · {item.product}
+                    </button>
+                  ))}
+                </>
+              )}
               {failed.map((source) => (
                 <button
                   key={source.id}

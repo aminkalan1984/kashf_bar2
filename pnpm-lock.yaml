@@ -26,6 +26,9 @@ importers:
       cheerio:
         specifier: ^1.2.0
         version: 1.2.0
+      csv-parse:
+        specifier: 5.6.0
+        version: 5.6.0
       drizzle-orm:
         specifier: 1.0.0-beta.22
         version: 1.0.0-beta.22(@neondatabase/serverless@1.2.2)(@opentelemetry/api@1.9.1)(pg@8.23.1)(zod@4.6.7)
@@ -2031,6 +2034,9 @@ packages:
 
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
+
+  csv-parse@5.6.0:
+    resolution: {integrity: sha512-l3nz3euub2QMg5ouu5U09Ew9Wf6/wQ8I++ch1loQ0ljmzhmfZYrH9fflS22i/PQEvsPvxCwxgz5q7UB8K1JO4Q==}
 
   data-uri-to-buffer@4.0.1:
     resolution: {integrity: sha512-0R9ikRb668HB7QDxT1vkpuUBtqc53YyAwMwGeUFKRojY/NWKvdZ+9UYtRfGmhqNbRkTSVpMbmyhXipFFv2cb/A==}
@@ -6304,6 +6310,8 @@ snapshots:
   css-what@6.2.2: {}
 
   csstype@3.2.4: {}
+
+  csv-parse@5.6.0: {}
 
   data-uri-to-buffer@4.0.1: {}
 

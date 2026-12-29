@@ -4,6 +4,9 @@ import { z } from "zod";
 import { db } from "../../db/index";
 import {
   channelPosts,
+  jobs,
+  attempts,
+  labels,
   events,
   messages,
   sources,
@@ -24,6 +27,7 @@ import {
   platformLabels,
   reanalyze,
   snapshot,
+  recordPage,
   synchronize,
   synchronizeMany,
 } from "../server/monitor";
@@ -46,6 +50,8 @@ import {
   type WebSearchResult,
 } from "../server/webintel";
 import { detectSpam } from "../server/spam";
+import { searchCommand, searchLoads } from "../lib/operations";
+import { health, planning } from "../server/operations";
 import { hash } from "../server/detection";
 import {
   checkJarvis,
@@ -81,6 +87,14 @@ const article = z.object({
   published: z.number().int().positive(),
 });
 const command = z.discriminatedUnion("action", [
+  searchCommand,
+  z.object({
+    action: z.literal("records"),
+    after: z
+      .object({ published: z.number().int(), id: z.string().max(1000) })
+      .optional(),
+  }),
+  z.object({ action: z.literal("health") }),
   z.object({ action: z.literal("sync"), id: key.optional() }),
   z.object({
     action: z.literal("reanalyze"),
@@ -249,20 +263,34 @@ function toDbRows<T extends object>(
 async function saveLocalDatabase() {
   if (process.env.KASHF_LOCAL_DB !== "1") return;
   try {
-    const [sourceRows, messageRows, postRows, channelRows, eventRows] =
-      await Promise.all([
-        db.select().from(sources),
-        db.select().from(messages),
-        db.select().from(telegramPosts),
-        db.select().from(channelPosts),
-        db.select().from(events),
-      ]);
+    const [
+      sourceRows,
+      messageRows,
+      postRows,
+      channelRows,
+      eventRows,
+      jobRows,
+      attemptRows,
+      labelRows,
+    ] = await Promise.all([
+      db.select().from(sources),
+      db.select().from(messages),
+      db.select().from(telegramPosts),
+      db.select().from(channelPosts),
+      db.select().from(events),
+      db.select().from(jobs),
+      db.select().from(attempts),
+      db.select().from(labels),
+    ]);
     await persistLocalRows({
       sources: toDbRows(sources, sourceRows),
       messages: toDbRows(messages, messageRows),
       telegram_posts: toDbRows(telegramPosts, postRows),
       channel_posts: toDbRows(channelPosts, channelRows),
       freight_events: toDbRows(events, eventRows),
+      monitor_jobs: toDbRows(jobs, jobRows),
+      monitor_attempts: toDbRows(attempts, attemptRows),
+      reference_labels: toDbRows(labels, labelRows),
     });
   } catch (error) {
     console.error("local database snapshot", error);
@@ -561,6 +589,20 @@ async function runWebCrawlStatus(body: WebCrawlStatusBody) {
 
 async function perform(body: z.infer<typeof command>) {
   switch (body.action) {
+    case "records":
+      return recordPage(body.after);
+    case "health":
+      return health();
+    case "search":
+    case "partner-v1": {
+      const data = await snapshot(false);
+      const results = searchLoads(data.items, body, data.now);
+      if (body.action === "partner-v1") return results;
+      return {
+        ...results,
+        planning: planning(data.items, body.criteria, data.now),
+      };
+    }
     case "sync":
       return synchronize(body.id);
     case "reanalyze":
@@ -1033,10 +1075,46 @@ async function perform(body: z.infer<typeof command>) {
           "مسیر ناقص یا مهلت قطعی گذشته است. درخواست اصلاح‌شده را جداگانه ثبت کنید.",
         );
       await db.transaction(async (transaction) => {
-        await transaction
+        const [updated] = await transaction
           .update(messages)
           .set({ verdict: body.verdict, note: body.note, reviewed: now })
-          .where(eq(messages.id, body.id));
+          .where(
+            and(
+              eq(messages.id, body.id),
+              eq(messages.text, row.text),
+              eq(messages.published, row.published),
+            ),
+          )
+          .returning({ analysis: messages.analysis });
+        if (!updated)
+          throw new InputError("پیام تغییر کرده است. دوباره بررسی کنید.");
+        const id = hash(
+          JSON.stringify([
+            body.id,
+            row.text,
+            row.published,
+            updated.analysis.rulesVersion,
+          ]),
+        );
+        if (
+          body.verdict === "active" ||
+          body.verdict === "other" ||
+          body.verdict === "closed"
+        ) {
+          const label = {
+            id,
+            message: body.id,
+            source: row.source,
+            reviewed: now,
+            predicted: updated.analysis.status,
+            actual: body.verdict,
+            version: updated.analysis.rulesVersion ?? 0,
+          };
+          await transaction
+            .insert(labels)
+            .values(label)
+            .onConflictDoUpdate({ target: labels.id, set: label });
+        } else await transaction.delete(labels).where(eq(labels.id, id));
         await transaction.insert(events).values({
           message: body.id,
           at: now,
@@ -1073,7 +1151,12 @@ export const Route = createFileRoute("/api/monitor")({
           return json({ error: "دادهٔ ورودی معتبر نیست." }, 400);
         try {
           const data = await perform(input.data);
-          await saveLocalDatabase();
+          if (
+            !["search", "health", "partner-v1", "records"].includes(
+              input.data.action,
+            )
+          )
+            await saveLocalDatabase();
           return json(data);
         } catch (error) {
           if (!(error instanceof InputError))

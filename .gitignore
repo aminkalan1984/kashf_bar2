@@ -19,3 +19,7 @@ keys.local.json
 # Python cache
 __pycache__/
 *.pyc
+
+# Playwright output
+test-results/
+playwright-report/

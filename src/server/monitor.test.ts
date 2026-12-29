@@ -25,6 +25,23 @@ const mock = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("./queue", () => ({
+  pilot: () => null,
+  enqueue: vi.fn(),
+  claim: async (id: string) => ({
+    source: mock.sources.find((row) => row.id === id),
+  }),
+  finish: async (
+    _lease: unknown,
+    _count: number,
+    _error: string,
+    _permanent: boolean,
+    _retryAt: number,
+    values: Record<string, unknown>,
+  ) => {
+    mock.updates.push({ table: "sources", values });
+  },
+}));
 vi.mock("./engine", () => ({
   analyzeBatch: vi.fn(async () => new Map()),
 }));
@@ -74,7 +91,9 @@ vi.mock("../../db/index", async () => {
       return {
         set(values: Record<string, unknown>) {
           mock.updates.push({ table: nameOf(table), values });
-          return { where: async () => [] };
+          return {
+            where: () => ({ returning: async () => [{ id: "edited" }] }),
+          };
         },
       };
     },
@@ -228,7 +247,9 @@ describe("startup automatic monitoring", () => {
     mock.messages = [{ id: "tg:testbar:105", text: original, published: NOW }];
     expect((await runStartupSync()).count).toBe(1);
     expect(
-      mock.updates.find((row) => row.table === "messages")?.values,
+      mock.updates.find(
+        (row) => row.table === "messages" && row.values.analysis,
+      )?.values,
     ).toMatchObject({ analysis: { status: "other" }, verdict: null });
   });
 
@@ -243,7 +264,7 @@ describe("startup automatic monitoring", () => {
     };
     mock.messages = [{ ...entry, published: NOW, estimated: true }];
     expect(await ingest([entry])).toBe(1);
-    const update = mock.updates[0].values;
+    const update = mock.updates.find((row) => row.values.analysis)!.values;
     expect(update.published).toBe(entry.published);
     for (const key of ["verdict", "reviewed", "note"])
       expect(update).not.toHaveProperty(key);

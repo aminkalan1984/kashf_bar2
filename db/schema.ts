@@ -1,3 +1,4 @@
+import type { Validators } from "../src/server/transport";
 import {
   pgTable,
   text,
@@ -53,6 +54,8 @@ export const messages = pgTable(
     text: text().notNull(),
     url: text().notNull(),
     published: millis("published").notNull(),
+    firstSeen: millis("first_seen"),
+    lastSeen: millis("last_seen"),
     analysis: jsonb().$type<Analysis>().notNull(),
     saved: boolean().notNull().default(false),
     verdict: text().$type<Verdict>(),
@@ -136,3 +139,42 @@ export const events = pgTable(
   },
   (table) => [index("history_idx").on(table.message)],
 );
+
+export const jobs = pgTable("monitor_jobs", {
+  source: text().primaryKey(),
+  state: text().notNull().default("queued"),
+  available: millis("available").notNull(),
+  failures: integer().notNull().default(0),
+  token: text().notNull().default(""),
+  quotaDay: integer("quota_day").notNull().default(0),
+  used: integer().notNull().default(0),
+  validators: jsonb().$type<Validators>(),
+  policy: jsonb().$type<{
+    owner: string;
+    permission: string;
+    dailyRuns: number;
+    intervalMinutes: number;
+  }>(),
+  lastStart: millis("last_start"),
+});
+
+export const attempts = pgTable("monitor_attempts", {
+  token: text().primaryKey(),
+  source: text().notNull(),
+  started: millis("started").notNull(),
+  finished: millis("finished"),
+  outcome: text().notNull().default("running"),
+  error: text().notNull().default(""),
+  processed: integer().notNull().default(0),
+  version: integer().notNull(),
+});
+
+export const labels = pgTable("reference_labels", {
+  id: text().primaryKey(),
+  message: text().notNull(),
+  source: text().notNull(),
+  reviewed: millis("reviewed").notNull(),
+  predicted: text().notNull(),
+  actual: text().notNull(),
+  version: integer().notNull(),
+});

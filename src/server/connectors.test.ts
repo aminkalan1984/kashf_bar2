@@ -335,3 +335,22 @@ describe("opportunity qualification", () => {
     expect(entries.every((entry) => entry.publicationEstimated)).toBe(true);
   });
 });
+
+it("imports quoted partner CSV data and respects cache validators", async () => {
+  const source = feed("csv");
+  const csv =
+    'id,url,title,weight_tons,published\n1,/loads/1,"' +
+    text +
+    ', بار",20,' +
+    new Date().toISOString();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(csv, { headers: { etag: '"1"' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 304 }));
+  vi.stubGlobal("fetch", fetch);
+  const { pollConnector } = await import("./connectors");
+  const result = await pollConnector(source);
+  expect(result.rows[0].text).toContain("20 تن");
+  expect((await pollConnector(source, result.validators)).unchanged).toBe(true);
+  expect(fetch.mock.calls[1][1].headers["If-None-Match"]).toBe('"1"');
+});

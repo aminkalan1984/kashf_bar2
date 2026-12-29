@@ -126,6 +126,8 @@ export type Source = {
 };
 export type RecordItem = {
   id: string;
+  firstSeen?: number | null;
+  lastSeen?: number | null;
   source: string;
   text: string;
   url: string;
@@ -137,12 +139,17 @@ export type RecordItem = {
   note: string;
 };
 export type Freight = RecordItem &
-  Analysis & { copies: number; sourceName: string; confirmed: boolean };
+  Analysis & {
+    evidence?: Pick<RecordItem, "id" | "source" | "published">[];
+    copies: number;
+    sourceName: string;
+    confirmed: boolean;
+  };
 export type Snapshot = {
   sources: Source[];
   items: Freight[];
   now: number;
-  truncated?: boolean;
+  approved?: boolean;
 };
 export function normalize(input: string) {
   return input
@@ -175,3 +182,11 @@ export function ago(now: number, date: number) {
   if (minutes < 1440) return `${fa(Math.floor(minutes / 60))} ساعت پیش`;
   return `${fa(Math.floor(minutes / 1440))} روز پیش`;
 }
+
+export type RecordPage = {
+  now: number;
+  sources: Source[];
+  approved: boolean;
+  records: RecordItem[];
+  next: { published: number; id: string } | null;
+};

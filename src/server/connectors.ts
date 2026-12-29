@@ -1,10 +1,19 @@
+import { parse as parseCsv } from "csv-parse/sync";
 import { load } from "cheerio";
 import { z } from "zod";
 import { day } from "../lib/freight";
 import { hash } from "./detection";
 import { isFreightRelevant, normalizeUrl, parseDate } from "./webintel";
 
-export class ConnectorError extends Error {}
+import { retryTime, boundedText, type Validators } from "./transport";
+export class ConnectorError extends Error {
+  constructor(
+    message: string,
+    public retryAt = 0,
+  ) {
+    super(message);
+  }
+}
 
 // Only server administrators configure endpoints. The monitor API accepts ids.
 const config = z
@@ -18,7 +27,7 @@ const config = z
         const url = new URL(value);
         return url.protocol === "https:" && !url.username && !url.password;
       }),
-    kind: z.enum(["rss", "json", "html"]),
+    kind: z.enum(["rss", "json", "html", "csv"]),
     selectors: z
       .object({
         item: z.string().min(1),
@@ -181,7 +190,16 @@ const object = (value: unknown): Record<string, unknown> =>
 const str = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
 function parseJson(body: string, kind: Connector["kind"]): Post[] {
-  const data: unknown = JSON.parse(body);
+  const data: unknown =
+    kind === "csv"
+      ? parseCsv(body, {
+          columns: true,
+          bom: true,
+          skip_empty_lines: true,
+          max_record_size: 30000,
+          to: 100,
+        })
+      : JSON.parse(body);
   const root = object(data);
   if (kind === "x" && object(root.meta).result_count === 0 && !root.errors)
     return [];
@@ -243,6 +261,9 @@ function parseJson(body: string, kind: Connector["kind"]): Post[] {
         str(row.cargo),
         str(row.vehicle),
         str(row.weight),
+        typeof row.weight_tons === "number" || str(row.weight_tons)
+          ? String(row.weight_tons) + " تن"
+          : "",
         str(row.phone),
       ]
         .filter(Boolean)
@@ -271,10 +292,14 @@ export function parseConnector(
     if (!published || published > now + 60000 || published <= now - 31 * day)
       continue;
     const text = post.text.replace(/\0/g, "").trim().slice(0, 6000);
-    if (!post.url || !isFreightRelevant(text)) continue;
+    const updateOnly = Boolean(
+      post.id && source.id.startsWith("feed:") && /^لغو شد/.test(text),
+    );
+    if ((!post.url && !updateOnly) || (!updateOnly && !isFreightRelevant(text)))
+      continue;
     let url: string;
     try {
-      const resolved = new URL(post.url, source.url);
+      const resolved = new URL(post.url || "/", source.url);
       url = normalizeUrl(resolved.href);
       // Board links can address distinct listings on the same page.
       if (url && source.kind === "html") url += resolved.hash;
@@ -285,6 +310,7 @@ export function parseConnector(
     entries.push({
       id: source.id + ":" + hash(post.id || url),
       source: source.id,
+      ...(updateOnly ? { updateOnly: true } : {}),
       text,
       published,
       url,
@@ -294,7 +320,18 @@ export function parseConnector(
 }
 
 export async function fetchConnector(source: Connector) {
+  return (await pollConnector(source)).rows;
+}
+export async function pollConnector(
+  source: Connector,
+  cache?: Validators | null,
+) {
+  const key = hash(JSON.stringify(source));
   const headers: Record<string, string> = { "User-Agent": "KashfBar/1.0" };
+  if (cache?.key === key) {
+    if (cache.etag) headers["If-None-Match"] = cache.etag;
+    if (cache.modified) headers["If-Modified-Since"] = cache.modified;
+  }
   if (source.kind === "x") {
     const token = process.env.X_BEARER_TOKEN?.trim();
     if (!token) throw new ConnectorError("کلید جست‌وجوی ایکس تنظیم نشده است.");
@@ -305,23 +342,18 @@ export async function fetchConnector(source: Connector) {
     headers,
     signal: AbortSignal.timeout(9000),
   });
+  if (response.status === 304 && cache?.key === key)
+    return { rows: [], validators: cache, unchanged: true };
   if (!response.ok || !response.body)
     throw new ConnectorError(
       `دریافت منبع ناموفق بود (HTTP ${response.status})`,
+      retryTime(response.headers.get("retry-after")),
     );
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let body = "";
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > 2500000) {
-      await reader.cancel();
-      throw new ConnectorError("اندازهٔ پاسخ بیش از حد مجاز است.");
-    }
-    body += decoder.decode(value, { stream: true });
-  }
-  return parseConnector(source, body + decoder.decode());
+  const body = await boundedText(response);
+  const validators = {
+    key,
+    etag: response.headers.get("etag"),
+    modified: response.headers.get("last-modified"),
+  };
+  return { rows: parseConnector(source, body), validators, unchanged: false };
 }
