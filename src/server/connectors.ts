@@ -293,7 +293,10 @@ export function parseConnector(
       continue;
     const text = post.text.replace(/\0/g, "").trim().slice(0, 6000);
     const updateOnly = Boolean(
-      post.id && source.id.startsWith("feed:") && /^لغو شد/.test(text),
+      post.id &&
+      (source.kind === "json" || source.kind === "csv") &&
+      source.id.startsWith("feed:") &&
+      /^لغو شد/.test(text),
     );
     if ((!post.url && !updateOnly) || (!updateOnly && !isFreightRelevant(text)))
       continue;
