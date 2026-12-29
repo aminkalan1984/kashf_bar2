@@ -35,6 +35,12 @@ export const platformQueries: string[] = [
   "(site:ble.ir OR site:eitaa.com) باربری حمل بار",
   "حمل بار بین‌المللی کانتینر صادرات واردات گمرک",
   "Iran road transit freight cargo news",
+  '(site:x.com OR site:bsky.app OR site:mastodon.social) "اعلام بار"',
+  '(site:rubika.ir OR site:instagram.com) "نیازمند کامیون" بارگیری',
+  '(site:linkedin.com OR site:facebook.com) "truck needed" Iran',
+  '"مطلوب شاحنة" إيران العراق نقل بضائع',
+  '"нужна машина" Иран груз Тегеран',
+  '"tır aranıyor" İran yük',
 ];
 
 export class WebIntelError extends Error {
@@ -66,6 +72,7 @@ export type WebPage = {
 };
 
 export type WebEntry = {
+  publicationEstimated: boolean;
   id: string;
   source: string;
   url: string;
@@ -132,7 +139,8 @@ const textOf = (value: unknown) => (typeof value === "string" ? value : "");
 export function normalizeUrl(raw: string) {
   try {
     const url = new URL(raw.trim());
-    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    if (url.username || url.password || !/^https?:$/.test(url.protocol))
+      return "";
     url.hash = "";
     for (const key of [...url.searchParams.keys()]) {
       if (/^(?:utm_|fbclid|gclid|yclid|mc_)/i.test(key))
@@ -154,7 +162,7 @@ function cleanText(raw: string) {
     .trim();
 }
 
-function parseDate(value: unknown): number | null {
+export function parseDate(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) {
     if (value > 1e12) return value;
     if (value > 1e9) return value * 1000;
@@ -401,8 +409,7 @@ export async function firecrawlSearch(
         meta.publishedTime ??
           meta.published_at ??
           row.publishedDate ??
-          row.date ??
-          meta.modifiedTime,
+          row.date,
       ),
       score: typeof row.position === "number" ? row.position : null,
     });
@@ -439,9 +446,7 @@ export async function firecrawlScrape(rawUrl: string): Promise<WebPage> {
     url: normalizeUrl(textOf(meta.sourceURL) || textOf(meta.url) || url),
     text,
     provider: "firecrawl",
-    published: parseDate(
-      meta.publishedTime ?? meta.published_at ?? meta.modifiedTime,
-    ),
+    published: parseDate(meta.publishedTime ?? meta.published_at),
   };
 }
 
@@ -495,9 +500,7 @@ export async function firecrawlCrawlStatus(id: string): Promise<CrawlStatus> {
       url,
       text,
       provider: "firecrawl",
-      published: parseDate(
-        meta.publishedTime ?? meta.published_at ?? meta.modifiedTime,
-      ),
+      published: parseDate(meta.publishedTime ?? meta.published_at),
     });
   }
   return {
@@ -554,7 +557,13 @@ const freightPattern =
   /(باربری|بارگیری|حمل\s*بار|حمل\s*و\s*نقل|محموله|ترانزیت|کامیون|تریلی|کانتینر|صادرات|واردات|گمرک|بندر|کشتیرانی|راه\s*آهن|کرایه|بارنامه|لجستیک|انبارداری|فورواردر|راننده|freight|cargo|logistics|shipping|transit|truck|trailer|container|export|import|customs|load\s*board|warehouse|haulage)/i;
 
 export function isFreightRelevant(text: string) {
-  return freightPattern.test(normalize(text));
+  const normalized = normalize(text);
+  return (
+    freightPattern.test(normalized) ||
+    /اعلام بار|درخواست حمل|نیسان|خاور|کفی|چادری|بار (?:دار|اماده|موجود)|\d\s*تن(?!\p{L})|شاحنة|حمولة|груз|фура|машина|yük|tır|load available/iu.test(
+      normalized,
+    )
+  );
 }
 
 function composeText(
@@ -625,6 +634,7 @@ export function buildEntries(
     }
     seen.add(url);
     entries.push({
+      publicationEstimated: !Number.isFinite(item.published),
       id: `${sourceId}:${hash(url)}`,
       source: sourceId,
       url,

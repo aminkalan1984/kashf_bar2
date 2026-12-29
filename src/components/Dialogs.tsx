@@ -386,7 +386,7 @@ export function Details({ item, sample, save, review, busy }: DetailsProps) {
           ["نوع بار", item.product],
           ["وزن", digits(item.weight)],
           ["ناوگان", item.vehicle],
-          ["انتشار", time(item.published, true)],
+          [item.publicationEstimated ? "دریافت" : "انتشار", time(item.published, true)],
           ["پایان اعتبار", time(item.expires, true)],
           ["امتیاز قواعد", `${fa(item.score)} از ۱۰۰`],
         ].map(([term, value]) => (

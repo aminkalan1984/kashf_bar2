@@ -136,9 +136,7 @@ function freightNumericValue(field: FreightColumnKey, item: Freight) {
       ? Math.round(item.classConfidence * 100)
       : null;
   if (field === "engineScore")
-    return item.engine
-      ? Math.round(item.engine.engineScore * 100)
-      : null;
+    return item.engine ? Math.round(item.engine.engineScore * 100) : null;
   if (field === "copies") return item.copies;
   return null;
 }
@@ -393,9 +391,7 @@ function FreightColumnFilter({
                     inputMode="numeric"
                     value={range.min ?? ""}
                     placeholder="حداقل"
-                    onChange={(event) =>
-                      changeRange("min", event.target.value)
-                    }
+                    onChange={(event) => changeRange("min", event.target.value)}
                   />
                 </label>
                 <label>
@@ -405,9 +401,7 @@ function FreightColumnFilter({
                     inputMode="numeric"
                     value={range.max ?? ""}
                     placeholder="حداکثر"
-                    onChange={(event) =>
-                      changeRange("max", event.target.value)
-                    }
+                    onChange={(event) => changeRange("max", event.target.value)}
                   />
                 </label>
               </div>
@@ -433,9 +427,7 @@ function FreightColumnFilter({
                   className="text-button"
                   disabled={!visibleOptions.length}
                   onClick={() =>
-                    setValues(
-                      visibleOptions.map((option) => option.value),
-                    )
+                    setValues(visibleOptions.map((option) => option.value))
                   }
                 >
                   انتخاب همه
@@ -509,8 +501,7 @@ function FreightCell({
           <span>
             <Truck />
           </span>
-          {item.origin || "نامشخص"} <ArrowLeft />{" "}
-          {item.destination || "نامشخص"}
+          {item.origin || "نامشخص"} <ArrowLeft /> {item.destination || "نامشخص"}
         </button>
       );
     case "origin":
@@ -537,7 +528,12 @@ function FreightCell({
         </span>
       );
     case "published":
-      return <span className="muted">{ago(now, item.published)}</span>;
+      return (
+        <span className="muted">
+          {item.publicationEstimated ? "دریافت " : ""}
+          {ago(now, item.published)}
+        </span>
+      );
     case "score":
       return (
         <span className={"score " + (item.score < 65 ? "low" : "")}>
@@ -661,7 +657,7 @@ export function download(rows: Freight[], sample: boolean) {
       stateLabels[item.status],
       String(item.score),
       item.sourceName,
-      new Date(item.published).toISOString(),
+      item.publicationEstimated ? "" : new Date(item.published).toISOString(),
       new Date(item.expires).toISOString(),
       item.url,
       item.note,
@@ -723,11 +719,7 @@ export function Board({
   const [filtersState, setFiltersState] = useState<Filters>({});
   useEffect(() => {
     setColumns(
-      loadColumns(
-        FREIGHT_COLUMNS_KEY,
-        freightDefaults,
-        freightColumnOptions,
-      ),
+      loadColumns(FREIGHT_COLUMNS_KEY, freightDefaults, freightColumnOptions),
     );
   }, []);
   const customized = columns.some(
@@ -783,9 +775,7 @@ export function Board({
       const filter = filtersState[field];
       if (!isFilterActive(filter)) return true;
       if (filter!.kind === "values")
-        return filter!.values.includes(
-          freightFilterValue(field, item, now),
-        );
+        return filter!.values.includes(freightFilterValue(field, item, now));
       const value = freightNumericValue(field, item);
       if (value === null) return false;
       if (filter!.min !== undefined && value < filter!.min) return false;
@@ -801,7 +791,7 @@ export function Board({
             <ClipboardList />
           </span>
           <h2>
-            {compact ? "جدیدترین تقاضاها" : "فهرست تقاضاها"}
+            {compact ? "جدیدترین تقاضاهای فعال" : "فهرست تقاضاها"}
             {(!compact || hasFilters) && (
               <small>
                 {hasFilters
@@ -819,7 +809,7 @@ export function Board({
           )}
           {compact ? (
             <button className="text-button" onClick={all}>
-              مشاهده همه <ArrowLeft />
+              همهٔ بارهای فعال <ArrowLeft />
             </button>
           ) : (
             <button className="text-button" onClick={add}>
@@ -878,11 +868,7 @@ export function Board({
               </button>
             </span>
           ))}
-          <button
-            type="button"
-            className="text-button"
-            onClick={clearFilters}
-          >
+          <button type="button" className="text-button" onClick={clearFilters}>
             پاک کردن همه
           </button>
         </div>

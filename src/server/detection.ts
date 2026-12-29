@@ -13,6 +13,7 @@ import {
 } from "../lib/freight";
 import { classifyRules } from "./classifier";
 import { engineInfo, type EngineResult } from "./engine";
+import { detectSpam } from "./spam";
 import { cargo, places } from "./lexicon";
 
 export const hash = (text: string) =>
@@ -58,6 +59,12 @@ const trucks = [
   "جفت",
   "کانتینر",
   "واگن",
+  "شاحنة",
+  "شاحنه",
+  "фура",
+  "машина",
+  "tır",
+  "kamyon",
   "truck",
   "reefer",
   "flatbed",
@@ -151,11 +158,96 @@ function deadline(text: string, published: number, international: boolean) {
   };
 }
 
+export const rulesVersion = 2;
+
+const closure =
+  /لغو شد|منتفی|بار ?گیری شد|بار رفت|اعلام وصول|بار بسته|تکمیل شد|ماشین گرفت|پیدا شد|رزرو شد|بار نداریم|حمل شد|کنسل|تامین شد|نیاز ندار|نیازی نیست|بار برداشته شد|انجام شد|ارسال شد|بار داده شد|تکمیل ظرفیت|بار تمام شد|cancel(?:l)?ed|load taken|booked|تم الالغاء|груз снят/;
+const capacity =
+  /دنبال بار|بار می ?خوا|بار لازم|بار خواهان|جویای بار|بار نیاز دار|پذیرش بار|(?:تریلی|کامیون|خاور|نیسان|ماشین|وانت|راننده|کفی|چادری).{0,12}(?:خالی|اماده بارگیری|اماده حمل)|خالی هست|اعلام امادگی|خدمات حمل|حمل بار شما|looking for (?:a )?load|empty truck|truck available|شاحنة فارغة|ищу груз|boş araç/;
+const promotion =
+  /فروش (?:تریلی|کامیون|خاور)|بیمه باربری|تبلیغات|دانلود اپلیکیشن|مزایده|فهرست شرکت|لیست باربری|استعلام (?:قیمت|کرایه)|بیمه رایگان|مشتریان جدید|کاریابی|استخدام راننده|به گزارش|پایگاه خبری|خبرگزاری|چیست|news code|read more/;
+const request =
+  /اعلام بار|بار (?:دار|موجود|اماده|فوری)|نیازمند (?:حمل|کامیون|ماشین|تریلی|خاور|نیسان|وانت)|نیاز به (?:حمل|کامیون|ماشین|تریلی|خاور|نیسان|وانت)|درخواست (?:حمل|ماشین)|حمل فوری|مشاهده جزییات بار|مشاهده جزئیات بار|truck needed|need (?:a )?truck|load available|freight request|مطلوب شاحن[ةه]|نحتاج شاحن[ةه]|нужн[аы] (?:машин|фур)|(?:tır|kamyon) aranıyor/;
+
+type Evidence = {
+  source?: string;
+  url?: string;
+  publicationEstimated?: boolean;
+};
+
+// Also evaluate saved analyses from earlier versions on read, before grouping.
+function qualify(info: Analysis, raw: string, context: Evidence): Analysis {
+  if (info.status === "signal") return info;
+  const text = normalize(raw);
+  const estimated =
+    context.publicationEstimated ?? /^(web|tender):/.test(context.source ?? "");
+  const result = { ...info, publicationEstimated: estimated };
+  function reject(
+    status: "review" | "closed" | "other",
+    reason: string,
+  ): Analysis {
+    return {
+      ...result,
+      status,
+      score: status === "review" ? info.score : 0,
+      reasons: [reason, ...info.reasons],
+    };
+  }
+  if (info.status === "closed") return result;
+  if (closure.test(text))
+    return reject("closed", "پایان یا لغو حمل گزارش شده است.");
+  if (detectSpam(text).isSpam)
+    return reject("other", "نشانه‌های متعدد هرزنامه در پیام وجود دارد.");
+  if (capacity.test(text))
+    return reject("other", "عرضهٔ ناوگان یا بارخواهی راننده");
+  if (promotion.test(text))
+    return reject("other", "محتوای خبری، آموزشی یا تبلیغاتی");
+  if (context.source?.startsWith("tender:")) {
+    if (/حمل|بارگیری|ترابری|جابه جایی|تخلیه/.test(text))
+      return reject(
+        "review",
+        "مناقصهٔ حمل است. تاریخ و شرایط شرکت را در منبع بررسی کنید.",
+      );
+    return reject("other", "موضوع حمل در مناقصه احراز نشد.");
+  }
+  if (info.status !== "active" && info.status !== "review") return result;
+  if (estimated)
+    return reject(
+      "review",
+      "زمان انتشار در منبع مشخص نیست. زمان نمایش‌داده‌شده زمان دریافت است.",
+    );
+  if (info.status !== "active") return result;
+  if (
+    !info.origin ||
+    !info.destination ||
+    normalize(info.origin) === normalize(info.destination) ||
+    info.scope === "unknown"
+  )
+    return reject("review", "مبدأ و مقصد متمایز و مرتبط با ایران احراز نشد.");
+  const routeFields = /مبدا|بارگیری/.test(text) && /مقصد|تخلیه/.test(text);
+  const detailedLoad =
+    Boolean(info.weight && (info.vehicle || info.product)) ||
+    Boolean(info.vehicle && info.product && info.phone);
+  if (!request.test(text) && !routeFields && !detailedLoad)
+    return reject("review", "شواهد درخواست مشخص حمل کافی نیست.");
+  if (
+    context.source &&
+    !info.phone &&
+    !/^https?:\/\//i.test(context.url || "") &&
+    !/(?:https?:\/\/|@[a-z0-9_]{5,})/i.test(raw)
+  )
+    return reject("review", "راه تماس یا پیوند پیگیری در دسترس نیست.");
+  if (info.aiAnomaly?.isAnomaly && info.aiAnomaly.severity === "high")
+    return reject("review", "هشدار جدی در بررسی تکمیلی ثبت شده است.");
+  return result;
+}
+
 export function analyze(
   raw: string,
   published: number,
   news = false,
   engine: EngineResult | null = null,
+  context: Evidence = {},
 ): Analysis {
   const rules = news ? null : classifyRules(raw);
   const powered = engine;
@@ -247,13 +339,17 @@ export function analyze(
     engineFields?.vehicleLabel ||
     fields?.vehicleType ||
     "";
+  const cargoLabel = raw
+    .match(/(?:نوع\s*بار|کالا|محموله)[ \t]*[:：][ \t]*([^\n\r|،]{2,55})/u)?.[1]
+    .trim();
   const product =
-    findGoods(text)[0]?.name ||
+    cargoLabel ||
+    findGoods(text).find((hit) => hit.name !== "کالا")?.name ||
     engineFields?.commodityText ||
     fields?.commodityText ||
     "";
   const quantity = text.match(
-    /(?<![\d.])(\d{1,5}(?:[٫.]\d+)?)\s*(تن(?:ی)?(?![\p{L}])|کیلو(?:گرم)?|tons?\b|kg\b|tonnes?\b)/u,
+    /(?<![\d.])(\d{1,5}(?:[٫.]\d+)?)\s*(تن(?:ی)?(?![\p{L}])|کیلو(?:گرم)?|tons?\b|kg\b|tonnes?\b|тонн(?:а|ы)?|طن)/u,
   );
   const weight =
     engineFields?.quantityT != null
@@ -265,22 +361,17 @@ export function analyze(
           : "";
   const phone =
     text
-      .match(/(?:\+?98|0)[ -]?9(?:[ -]?\d){9}(?!\d)/)?.[0]
-      .replace(/[ -]/g, "")
+      .match(/(?<!\d)(?:\+?98|0)[ ().-]?9(?:[ ().-]?\d){9}(?!\d)/)?.[0]
+      .replace(/[ ().-]/g, "")
       .replace(/^\+?98/, "0") ||
     engineFields?.phones[0] ||
     fields?.phones[0] ||
     "";
-  const closed =
-    /لغو شد|منتفی|بار ?گیری شد|بار رفت|اعلام وصول|بار بسته|تکمیل شد|ماشین گرفت|پیدا شد|رزرو شد|بار نداریم|حمل شد|کنسل|تامین شد|نیاز ندار|نیازی نیست|بار برداشته شد|انجام شد|cancelled|load taken|booked/.test(
-      text,
-    );
-  const supplySignal =
-    /دنبال بار|بار می ?خوا|بار لازم|بار خواهان|جویای بار|بار نیاز دار|(?:تریلی|کامیون|خاور|نیسان|ماشین|وانت|راننده|کفی|چادری).{0,12}(?:خالی|اماده بارگیری|اماده حمل)|خالی هست|اعلام امادگی|خدمات حمل|حمل بار شما|looking for (?:a )?load|empty truck/.test(
-      text,
-    );
+  const closed = closure.test(text);
+  const supply = capacity.test(text);
   const direct =
-    /اعلام بار|بار (?:دار|موجود|اماده|فوری)|نیازمند|نیاز به|نیاز داریم|می ?خواهیم|می ?خوام|لازم داریم|درخواست (?:حمل|ماشین)|حمل فوری|بارگیری|کرایه|truck needed|need (?:a )?truck|load available|freight request|مطلوب شاحنة/.test(
+    request.test(text) ||
+    /نیازمند|نیاز به|نیاز داریم|می ?خواهیم|می ?خوام|لازم داریم|بارگیری|کرایه/.test(
       text,
     );
   const rulesDemand =
@@ -291,7 +382,6 @@ export function analyze(
     engineDriven?.label === "DEMAND_BROKER";
   const engineSupply = engineDriven?.label === "SUPPLY_OR_OTHER";
   const demand = direct || rulesDemand || engineDemand;
-  const supply = supplySignal && !engineDemand;
   const unclear = detailed.length > 2 && !transit;
   const { expires, hardDeadline, ambiguous } = deadline(
     text,
@@ -301,10 +391,7 @@ export function analyze(
   const evidence = Boolean(
     demand || (vehicle && (weight || product) && destination),
   );
-  const commercial =
-    /استخدام|فروش (?:تریلی|کامیون|خاور)|بیمه باربری|تبلیغات|دانلود اپلیکیشن|مناقصه|مزایده/.test(
-      text,
-    );
+  const commercial = /استخدام|مناقصه/.test(text) || promotion.test(text);
   const score = Math.min(
     100,
     (demand ? 30 : 0) +
@@ -324,14 +411,19 @@ export function analyze(
     status = "closed";
     reasons.push("عبارت لغو یا اتمام بار یافت شد.");
   } else if (
-    engineDemand
-      ? false
-      : supply ||
-        rulesSupply ||
-        engineSupply ||
-        commercial ||
-        (!iran && stops.length >= 2 && !transit) ||
-        (!evidence && !vehicle && !weight)
+    supply ||
+    commercial ||
+    (!engineDemand &&
+      (rulesSupply || engineSupply) &&
+      !(
+        request.test(text) &&
+        scope !== "unknown" &&
+        !unclear &&
+        !rules?.reasons.supply.length &&
+        (vehicle || weight || product)
+      )) ||
+    (!iran && stops.length >= 2 && !transit) ||
+    (!evidence && !vehicle && !weight)
   ) {
     status = "other";
     reasons.push(
@@ -414,25 +506,31 @@ export function analyze(
           issuerName: fields.issuerName,
         }
       : undefined);
-  return {
-    origin,
-    destination,
-    product,
-    weight,
-    vehicle,
-    phone,
-    status,
-    reasons,
-    scope,
-    expires,
-    hardDeadline,
-    fingerprint,
-    score: ["other", "signal", "closed"].includes(status) ? 0 : score,
-    klass: engineDriven?.label ?? rules?.klass ?? undefined,
-    classConfidence: engineDriven?.confidence ?? rules?.confidence ?? undefined,
-    extracted,
-    engine: powered ? engineInfo(powered) : undefined,
-  };
+  return qualify(
+    {
+      rulesVersion,
+      origin,
+      destination,
+      product,
+      weight,
+      vehicle,
+      phone,
+      status,
+      reasons,
+      scope,
+      expires,
+      hardDeadline,
+      fingerprint,
+      score: ["other", "signal", "closed"].includes(status) ? 0 : score,
+      klass: engineDriven?.label ?? rules?.klass ?? undefined,
+      classConfidence:
+        engineDriven?.confidence ?? rules?.confidence ?? undefined,
+      extracted,
+      engine: powered ? engineInfo(powered) : undefined,
+    },
+    raw,
+    context,
+  );
 }
 
 export function consolidate(
@@ -446,30 +544,28 @@ export function consolidate(
   for (const row of [...rows].sort(
     (first, second) => first.published - second.published,
   )) {
-    const info = row.analysis;
-    const key = `${info.status === "signal"}:${info.fingerprint}`;
+    const info =
+      row.analysis.rulesVersion === rulesVersion &&
+      !row.analysis.aiAnomaly?.isAnomaly
+        ? row.analysis
+        : qualify(row.analysis, row.text, {
+            source: row.source,
+            url: row.url,
+            publicationEstimated: row.analysis.publicationEstimated,
+          });
+    const category =
+      info.status === "signal" || info.status === "other"
+        ? info.status
+        : "load";
+    const key = `${category}:${info.fingerprint}`;
     const previous = groups.get(key);
     const duplicate =
       previous &&
       row.published - previous.published <
         (info.scope === "international" ? 48 : 24) * hour;
-    if (duplicate && !row.saved && !row.verdict) {
-      previous.copies++;
-      if (
-        info.status === "closed" &&
-        row.published >= (previous.reviewed || 0)
-      ) {
-        previous.status = "closed";
-        previous.confirmed = false;
-        previous.reasons = [
-          "در پیام مرتبط، لغو یا تکمیل بار گزارش شده است.",
-          ...info.reasons,
-        ];
-      }
-      continue;
-    }
     const item: Freight = {
       ...row,
+      analysis: info,
       ...info,
       status: row.verdict || info.status,
       confirmed: row.verdict === "active",
@@ -488,8 +584,31 @@ export function consolidate(
       item.confirmed = false;
       item.reasons = ["مهلت پیگیری گذشته است.", ...item.reasons];
     }
+    if (duplicate && !row.saved && !row.verdict) {
+      previous.copies++;
+      if (
+        !previous.saved &&
+        !previous.verdict &&
+        item.status === "active" &&
+        (previous.status === "review" || previous.status === "expired")
+      ) {
+        Object.assign(previous, item, { copies: previous.copies });
+      }
+      if (
+        info.status === "closed" &&
+        row.published >= (previous.reviewed || 0)
+      ) {
+        previous.status = "closed";
+        previous.confirmed = false;
+        previous.reasons = [
+          "در پیام مرتبط، لغو یا تکمیل بار گزارش شده است.",
+          ...info.reasons,
+        ];
+      }
+      continue;
+    }
     groups.set(key, item);
     result.push(item);
   }
-  return result.reverse();
+  return result.sort((a, b) => b.published - a.published);
 }

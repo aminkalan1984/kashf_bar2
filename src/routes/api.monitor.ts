@@ -11,12 +11,13 @@ import {
 } from "../../db/schema";
 import { persistLocalRows } from "../../db/snapshot";
 import { day, isAmbiguousTelegram } from "../lib/freight";
+import { discoverSources } from "../server/discovery";
+import { connectors } from "../server/connectors";
 import { channelInfo } from "../server/channels";
 import {
   channelId,
   channelPlatform,
   channelUsername,
-  discoverChannels,
   initialize,
   ingest,
   InputError,
@@ -90,7 +91,7 @@ const command = z.discriminatedUnion("action", [
     id: z
       .string()
       .regex(
-        /^(?:tg:[a-z0-9_]{5,32}|(?:bale|eitaa|rubika):[A-Za-z0-9_]{3,32}|web:(?:tavily|firecrawl)|tender:[a-z0-9-]+|mehr|times)$/,
+        /^(?:tg:[a-z0-9_]{5,32}|(?:bale|eitaa|rubika):[A-Za-z0-9_]{3,32}|social:(?:mastodon|bluesky|x)|feed:[a-z0-9-]{1,48}|web:(?:tavily|firecrawl)|tender:[a-z0-9-]+|mehr|times)$/,
       ),
     enabled: z.boolean(),
     permission: z.boolean().optional(),
@@ -565,6 +566,16 @@ async function perform(body: z.infer<typeof command>) {
     case "reanalyze":
       return reanalyze(body.limit);
     case "enable": {
+      if (/^(feed|social):/.test(body.id)) {
+        if (body.enabled && !connectors().some((row) => row.id === body.id))
+          throw new InputError("تنظیمات منبع در دسترس نیست.");
+        await initialize();
+        await db
+          .update(sources)
+          .set({ enabled: body.enabled, due: 0 })
+          .where(eq(sources.id, body.id));
+        return body.enabled ? synchronize(body.id) : { disabled: true };
+      }
       if (channelId.test(body.id) && body.enabled && !body.permission)
         throw new InputError("مجوز پایش کانال لازم است.");
       const username = channelUsername(body.id);
@@ -922,14 +933,49 @@ async function perform(body: z.infer<typeof command>) {
       }
     }
     case "discover-channels": {
-      const snap = await snapshot();
-      const known = snap.sources.map((s) => s.id.replace(/^tg:/, ""));
-      const texts = snap.items.map((i) => i.text);
-      const posts = await db.select().from(telegramPosts);
+      await initialize();
+      const [known, telegram, messengers, other] = await Promise.all([
+        db.select({ id: sources.id }).from(sources),
+        db
+          .select({
+            id: telegramPosts.id,
+            text: telegramPosts.text,
+            links: telegramPosts.links,
+            forwardedFrom: telegramPosts.forwardedFrom,
+          })
+          .from(telegramPosts)
+          .where(eq(telegramPosts.spam, false))
+          .orderBy(desc(telegramPosts.published))
+          .limit(3000),
+        db
+          .select({
+            id: channelPosts.id,
+            text: channelPosts.text,
+            links: channelPosts.links,
+          })
+          .from(channelPosts)
+          .where(eq(channelPosts.ingested, true))
+          .orderBy(desc(channelPosts.published))
+          .limit(3000),
+        db
+          .select({ id: messages.id, text: messages.text })
+          .from(messages)
+          .orderBy(desc(messages.published))
+          .limit(3000),
+      ]);
+      const posts = [...telegram, ...messengers];
+      const seen = new Set(posts.map((row) => row.id));
       return {
-        candidates: discoverChannels(
-          [...texts, ...posts.map((p) => p.text)],
-          known,
+        candidates: discoverSources(
+          [
+            ...posts,
+            ...other.filter(
+              (row) =>
+                !seen.has(row.id) &&
+                !channelId.test(row.id.split(":").slice(0, 2).join(":")),
+            ),
+          ],
+          known.map((row) => row.id),
         ),
       };
     }

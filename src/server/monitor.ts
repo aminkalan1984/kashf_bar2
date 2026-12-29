@@ -11,12 +11,18 @@ import {
 import { day, hour, type RecordItem, type Source } from "../lib/freight";
 import { catalog, channelInfo } from "./channels";
 import { messengerCatalog } from "./messenger-channels";
+import {
+  connectors,
+  connectorMetadata,
+  ConnectorError,
+  fetchConnector,
+} from "./connectors";
 import { classifyRules } from "./classifier";
 import { detectSpam } from "./spam";
 export { detectSpam, isBotUsername, spamScore } from "./spam";
 export { discoverChannels, discoverFromPosts } from "./discovery";
 import { detectLanguage } from "./ai";
-import { analyze, consolidate, hash } from "./detection";
+import { analyze, consolidate, hash, rulesVersion } from "./detection";
 import { analyzeBatch, type EngineResult } from "./engine";
 import {
   fetchBale,
@@ -34,7 +40,6 @@ import {
 import {
   noPreviewReason,
   parsePreview,
-  type ParsedPreview,
   type PreviewInfo,
   type TelegramPost,
 } from "./telegram";
@@ -98,7 +103,7 @@ export class InputError extends Error {}
 export type Entry = Pick<
   RecordItem,
   "source" | "id" | "url" | "published" | "text"
->;
+> & { publicationEstimated?: boolean };
 
 // Telegram web collector settings, adapted from kashfe_bar/freightmvp/telegram.py for a
 // scheduled server job: small page budgets per run, resumable cursors in the sources row.
@@ -126,71 +131,29 @@ export function permanentTelegramError(message: string) {
 }
 
 async function setup() {
-  const existing = await db
-    .select({ id: sources.id, error: sources.error })
-    .from(sources);
-  const have = new Set(existing.map((row) => row.id));
-  const previousErrors = new Map(
-    existing.map((row) => [row.id, row.error || ""]),
-  );
-  const base = [
+  const existing = await db.select().from(sources);
+  const previous = new Map(existing.map((row) => [row.id, row]));
+  const configured = connectors();
+  const defaults: (typeof sources.$inferInsert)[] = [
     { id: "mehr", name: "خبرگزاری مهر • اقتصاد", enabled: true },
     { id: "times", name: "تهران تایمز • اقتصاد", enabled: true },
-  ].filter((row) => !have.has(row.id));
-  if (base.length) await db.insert(sources).values(base).onConflictDoNothing();
-  const web = Object.values(webSources).filter((row) => !have.has(row.id));
-  if (web.length)
-    await db
-      .insert(sources)
-      .values(web.map((row) => ({ ...row, enabled: false })))
-      .onConflictDoNothing();
-  for (const row of Object.values(webSources)) {
-    if (!have.has(row.id)) continue;
-    await db
-      .update(sources)
-      .set({
-        name: row.name,
-        section: row.section,
-        category: row.category,
-        declaredType: row.declaredType,
-        note: row.note,
-      })
-      .where(eq(sources.id, row.id));
-  }
-  const tenderRows = tenderCatalog
-    .map((row) => ({
-      id: `tender:${row.id}`,
-      name: row.company,
-      enabled:
-        row.verified && row.method === "html" && row.access === "public",
-      due: 0,
-      section: "مناقصه تولیدکنندگان",
-      category: row.industry,
-      language: "فارسی",
-      declaredType: "مناقصه تولیدکننده",
-      note: row.notes,
-    }))
-    .filter((row) => !have.has(row.id));
-  for (let start = 0; start < tenderRows.length; start += 60) {
-    await db
-      .insert(sources)
-      .values(tenderRows.slice(start, start + 60))
-      .onConflictDoNothing();
-  }
-  for (const row of tenderCatalog) {
-    const id = `tender:${row.id}`;
-    if (!have.has(id)) continue;
-    await db
-      .update(sources)
-      .set({
-        name: row.company,
-        section: "مناقصه تولیدکنندگان",
-        category: row.industry,
-        declaredType: "مناقصه تولیدکننده",
-        note: row.notes,
-      })
-      .where(eq(sources.id, id));
-  }
+    ...Object.values(webSources),
+    ...configured.map((source) => ({
+      ...connectorMetadata(source),
+      enabled: source.enabled,
+    })),
+  ];
+  const tenderRows = tenderCatalog.map((row) => ({
+    id: `tender:${row.id}`,
+    name: row.company,
+    enabled: row.verified && row.method === "html" && row.access === "public",
+    due: 0,
+    section: "مناقصه تولیدکنندگان",
+    category: row.industry,
+    language: "فارسی",
+    declaredType: "مناقصه تولیدکننده",
+    note: row.notes,
+  }));
   const isPersian = (channel: { language: string }) =>
     channel.language.includes("فارسی");
   const isGroup = (channel: { declaredType: string }) =>
@@ -203,84 +166,71 @@ async function setup() {
     language: string;
     declaredType: string;
   }) => isPersian(channel) && !isGroup(channel);
-  const channels = catalog
-    .filter((channel) => !have.has(`tg:${channel.username}`))
-    .map((channel) => ({
-      id: `tg:${channel.username}`,
+  for (const channel of catalog) {
+    const id = `tg:${channel.username}`;
+    const skipped =
+      isGroup(channel) || permanentTelegramError(previous.get(id)?.error || "");
+    defaults.push({
+      id,
       name: channel.name,
-      enabled: defaultTelegramEnabled(channel),
-      due: 0,
+      enabled: defaultTelegramEnabled(channel) && !skipped,
       section: channel.section,
       category: channel.category,
       language: channel.language,
       declaredType: channel.declaredType,
-      note: channel.note,
-    }));
-  for (let start = 0; start < channels.length; start += 60) {
+      note: isPersian(channel) ? noteFor(channel.note, skipped) : channel.note,
+    });
+  }
+  defaults.push(
+    ...tenderRows,
+    ...messengerCatalog.map((row) => ({ ...row, enabled: true })),
+  );
+  const missing = defaults.filter((row) => !previous.has(row.id));
+  for (let start = 0; start < missing.length; start += 60) {
     await db
       .insert(sources)
-      .values(channels.slice(start, start + 60))
+      .values(missing.slice(start, start + 60))
       .onConflictDoNothing();
   }
-  // Refresh catalogue metadata. Only readable Persian Telegram channels are
-  // enabled by default; groups and channels without a public web preview stay
-  // off so each startup does not repeat the same errors.
-  for (const channel of catalog) {
-    const id = `tg:${channel.username}`;
-    if (!have.has(id)) continue;
-    const persian = isPersian(channel);
-    const skipped =
-      isGroup(channel) || permanentTelegramError(previousErrors.get(id) || "");
+  // Refresh catalogue metadata only. A cold start must preserve operator
+  // choices, groups and scheduling cursors, including sources explicitly paused.
+  for (const row of defaults) {
+    const current = previous.get(row.id);
+    if (!current) continue;
+    const metadata = {
+      name: row.name,
+      section: row.section ?? "",
+      category: row.category ?? "",
+      language: row.language ?? "",
+      declaredType: row.declaredType ?? "",
+      note: row.note ?? "",
+    };
+    if (
+      Object.entries(metadata).some(
+        ([key, value]) => current[key as keyof typeof metadata] !== value,
+      )
+    )
+      await db.update(sources).set(metadata).where(eq(sources.id, row.id));
+  }
+  const retired = existing.filter(
+    (row) =>
+      row.enabled &&
+      row.id.startsWith("feed:") &&
+      !configured.some((feed) => feed.id === row.id),
+  );
+  if (retired.length)
     await db
       .update(sources)
-      .set({
-        name: channel.name,
-        section: channel.section,
-        category: channel.category,
-        language: channel.language,
-        declaredType: channel.declaredType,
-        note: persian ? noteFor(channel.note, skipped) : channel.note,
-        ...(persian
-          ? {
-              enabled: defaultTelegramEnabled(channel) && !skipped,
-              due: 0,
-            }
-          : {}),
-      })
-      .where(eq(sources.id, id));
-  }
-  // Verified public Bale and Eitaa freight channels. All are enabled by
-  // default and refreshed on every startup.
-  const messengerRows = messengerCatalog
-    .filter((row) => !have.has(row.id))
-    .map((row) => ({ ...row, enabled: true, due: 0 }));
-  for (let start = 0; start < messengerRows.length; start += 60) {
-    await db
-      .insert(sources)
-      .values(messengerRows.slice(start, start + 60))
-      .onConflictDoNothing();
-  }
-  for (const row of messengerCatalog) {
-    if (!have.has(row.id)) continue;
-    const unreadable = permanentTelegramError(previousErrors.get(row.id) || "");
-    await db
-      .update(sources)
-      .set({
-        name: row.name,
-        section: row.section,
-        category: row.category,
-        language: row.language,
-        declaredType: row.declaredType,
-        note: row.note,
-        groupName: row.groupName,
-        enabled: !unreadable,
-        due: 0,
-      })
-      .where(eq(sources.id, row.id));
-  }
+      .set({ enabled: false, error: "تنظیمات خوراک در دسترس نیست." })
+      .where(
+        inArray(
+          sources.id,
+          retired.map((row) => row.id),
+        ),
+      );
 }
 
-export async function initialize() {
+export async function initialize(startup = true) {
   if (!ready) {
     ready = setup().catch((error) => {
       ready = null;
@@ -288,7 +238,11 @@ export async function initialize() {
     });
   }
   await ready;
-  if (!startupStarted && process.env.KASHF_SKIP_STARTUP_SYNC !== "1") {
+  if (
+    startup &&
+    !startupStarted &&
+    process.env.KASHF_SKIP_STARTUP_SYNC !== "1"
+  ) {
     startupStarted = true;
     void runStartupSync()
       .then((result) => {
@@ -308,7 +262,16 @@ export async function snapshot() {
       .select()
       .from(sources)
       .orderBy(desc(sources.enabled), desc(sources.checked), asc(sources.name)),
-    db.select().from(messages).orderBy(desc(messages.published)).limit(3001),
+    db
+      .select()
+      .from(messages)
+      .orderBy(
+        desc(messages.saved),
+        desc(sql`coalesce(${messages.verdict}, ${messages.analysis}->>'status') in ('active','review','closed')
+        and (${messages.analysis}->>'expires')::bigint > ${now}`),
+        desc(messages.published),
+      )
+      .limit(3001),
   ]);
   return {
     now,
@@ -331,7 +294,14 @@ export async function ingest(entries: Entry[], news = false) {
   ];
   if (!batch.length) return 0;
   const known = await db
-    .select({ id: messages.id, text: messages.text })
+    .select({
+      id: messages.id,
+      text: messages.text,
+      published: messages.published,
+      estimated: sql<
+        boolean | null
+      >`(${messages.analysis}->>'publicationEstimated')::boolean`,
+    })
     .from(messages)
     .where(
       inArray(
@@ -339,10 +309,15 @@ export async function ingest(entries: Entry[], news = false) {
         batch.map((entry) => entry.id),
       ),
     );
-  const existing = new Map(known.map((entry) => [entry.id, entry.text]));
-  const pendingEntries = batch.filter(
-    (entry) => existing.get(entry.id) !== entry.text,
-  );
+  const existing = new Map(known.map((entry) => [entry.id, entry]));
+  const pendingEntries = batch.filter((entry) => {
+    const old = existing.get(entry.id);
+    return (
+      !old ||
+      old.text !== entry.text ||
+      (old.estimated !== false && entry.publicationEstimated === false)
+    );
+  });
   if (!pendingEntries.length) return 0;
   const engineResults = news
     ? new Map<string, EngineResult>()
@@ -353,15 +328,27 @@ export async function ingest(entries: Entry[], news = false) {
           publishedAt: entry.published,
         })),
       );
-  const changed = pendingEntries.map((entry) => ({
-    ...entry,
-    analysis: analyze(
-      entry.text,
-      entry.published,
-      news,
-      engineResults.get(entry.id) ?? null,
-    ),
-  }));
+  const changed = pendingEntries.map(({ publicationEstimated, ...entry }) => {
+    const old = existing.get(entry.id);
+    // Re-fetching an undated page cannot extend the opportunity lifetime.
+    const published =
+      publicationEstimated && old ? old.published : entry.published;
+    return {
+      ...entry,
+      published,
+      analysis: analyze(
+        entry.text,
+        published,
+        news,
+        engineResults.get(entry.id) ?? null,
+        {
+          source: entry.source,
+          url: entry.url,
+          publicationEstimated,
+        },
+      ),
+    };
+  });
   const fresh = changed.filter((row) => !existing.has(row.id));
   if (fresh.length)
     await db.insert(messages).values(fresh).onConflictDoNothing();
@@ -371,12 +358,14 @@ export async function ingest(entries: Entry[], news = false) {
         message: entry.id,
         at: now,
         action: "edit",
-        detail: existing.get(entry.id)!,
+        detail: existing.get(entry.id)!.text,
       });
       await transaction
         .update(messages)
         .set({
           text: entry.text,
+          published: entry.published,
+          url: entry.url,
           analysis: entry.analysis,
           verdict: null,
           reviewed: null,
@@ -394,7 +383,18 @@ export async function reanalyze(limit = 500) {
     db.select().from(messages).orderBy(desc(messages.published)),
     db.select().from(telegramPosts),
   ]);
-  const pending = rows.filter((row) => !row.analysis?.engine).slice(0, limit);
+  const pending = rows
+    .filter(
+      (row) =>
+        row.analysis?.rulesVersion !== rulesVersion ||
+        (!row.analysis.engine && row.analysis.status !== "signal"),
+    )
+    .sort(
+      (a, b) =>
+        Number(a.analysis?.rulesVersion === rulesVersion) -
+        Number(b.analysis?.rulesVersion === rulesVersion),
+    )
+    .slice(0, limit);
   let updated = 0;
   const CHUNK = 40;
   for (let index = 0; index < pending.length; index += CHUNK) {
@@ -416,6 +416,11 @@ export async function reanalyze(limit = 500) {
         row.published,
         news,
         engineMap.get(row.id) ?? null,
+        {
+          source: row.source,
+          url: row.url,
+          publicationEstimated: row.analysis?.publicationEstimated,
+        },
       );
       // Keep AI enrichment already attached to this record.
       const carried = Object.fromEntries(
@@ -426,7 +431,7 @@ export async function reanalyze(limit = 500) {
       await db
         .update(messages)
         .set({ analysis: { ...fresh, ...carried } })
-        .where(eq(messages.id, row.id));
+        .where(and(eq(messages.id, row.id), eq(messages.text, row.text)));
       updated++;
     }
   }
@@ -526,29 +531,53 @@ async function fetchPage(url: string) {
 
 type CollectorState = { pages: number; seen: Map<number, TelegramPost> };
 
-async function telegramPages(
+async function telegramPage(
   username: string,
   state: CollectorState,
-  startBefore: number | null,
-  limit: number,
-  stop: (preview: ParsedPreview) => boolean,
+  before: number | null,
 ) {
-  let before = startBefore;
-  let pages = 0;
-  let last: ParsedPreview | null = null;
-  while (pages < limit) {
-    if (state.pages > 0) await sleep(1200 + Math.random() * 600);
-    const url =
-      `https://t.me/s/${username}` + (before ? `?before=${before}` : "");
-    const preview = parsePreview(await fetchPage(url), username);
-    state.pages++;
-    pages++;
-    last = preview;
-    for (const post of preview.posts) state.seen.set(post.msgId, post);
-    if (stop(preview) || !preview.before || !preview.posts.length) break;
-    before = preview.before;
+  if (state.pages > 0) await sleep(1200 + Math.random() * 600);
+  const url =
+    `https://t.me/s/${username}` + (before ? `?before=${before}` : "");
+  const preview = parsePreview(await fetchPage(url), username);
+  state.pages++;
+  for (const post of preview.posts) state.seen.set(post.msgId, post);
+  return preview;
+}
+
+// Keep the high-water mark at the last contiguous page. Newer messages
+// can still arrive while the bounded update walk is bridging an older gap.
+export async function resumeUpdates(
+  source: Source,
+  high: number,
+  newest: number[],
+  before: number | null,
+  latestOnly: boolean,
+  older: (cursor: number) => Promise<{ before: number | null; ids: number[] }>,
+) {
+  let gap = source.updateGap ?? null;
+  const top = Math.max(high, ...newest);
+  if (
+    !gap &&
+    (!before || before <= high + 1 || newest.some((id) => id <= high + 1))
+  )
+    return { hi: top, updateGap: null };
+  if (!gap && before) gap = { before, top };
+  if (!latestOnly && gap) {
+    for (let page = 1; page < UPDATE_MAX_PAGES; page++) {
+      const next = await older(gap.before);
+      if (
+        !next.before ||
+        next.before <= high + 1 ||
+        next.ids.some((id) => id <= high + 1)
+      )
+        return { hi: gap.top, updateGap: null };
+      if (next.before >= gap.before)
+        throw new InputError("نشانگر صفحهٔ پیام‌ها پیش نرفت.");
+      gap = { ...gap, before: next.before };
+    }
   }
-  return last;
+  return { hi: high, updateGap: gap };
 }
 
 async function collectTelegram(source: Source, options: CollectOptions = {}) {
@@ -562,11 +591,11 @@ async function collectTelegram(source: Source, options: CollectOptions = {}) {
   let lo = source.loMark ?? null;
   let backfillDone = Boolean(source.backfillDone);
   let info: PreviewInfo = {};
-  let gap = false;
+  let updateGap = source.updateGap ?? null;
   let stopped = "";
 
   // First page: channel info + newest posts.
-  const first = await telegramPages(username, state, null, 1, () => true);
+  const first = await telegramPage(username, state, null);
   if (!first) throw new InputError("پاسخ تلگرام خوانده نشد.");
   const reason = noPreviewReason(first);
   if (reason) throw new InputError(reason);
@@ -579,36 +608,25 @@ async function collectTelegram(source: Source, options: CollectOptions = {}) {
       ? first.posts.map((post) => post.date.slice(0, 10)).sort()[0]
       : cutoff;
     backfillDone = !first.posts.length || !lo || lo <= 1 || newestDate < cutoff;
-  } else if (options.latestOnly) {
-    // Startup pass only reads the newest page to keep the boot fast.
-    if (firstIds.length) hi = Math.max(hi, ...firstIds);
   } else {
-    // Update walk: newest page down to the last seen id, with a bounded page budget.
-    let reached = first.posts.some((post) => post.msgId <= hi!);
-    if (!reached && firstIds.length && first.before) {
-      let cursor: number | null = first.before;
-      const knownHi = hi;
-      const last = await telegramPages(
-        username,
-        state,
-        cursor,
-        UPDATE_MAX_PAGES - 1,
-        (preview) =>
-          preview.posts.some((post) => post.msgId <= knownHi) ||
-          !preview.before,
-      );
-      if (
-        last &&
-        !last.posts.some((post) => post.msgId <= knownHi) &&
-        last.before
-      )
-        gap = true;
-    }
-    const seenIds = [...state.seen.keys()];
-    if (seenIds.length) hi = Math.max(hi!, ...seenIds);
-
+    ({ hi, updateGap } = await resumeUpdates(
+      source,
+      hi,
+      firstIds,
+      first.before,
+      Boolean(options.latestOnly),
+      async (cursor) => {
+        const result = await telegramPage(username, state, cursor);
+        if (noPreviewReason(result))
+          throw new InputError("صفحهٔ پیام‌ها دریافت نشد.");
+        return {
+          before: result.before,
+          ids: result.posts.map((post) => post.msgId),
+        };
+      },
+    ));
     // Backfill walk: continue below lo_mark, one page per run, down to the 31-day window.
-    if (!backfillDone && lo && lo > 1) {
+    if (!options.latestOnly && !backfillDone && lo && lo > 1) {
       for (
         let page = 0;
         page < BACKFILL_MAX_PAGES && !backfillDone && lo && lo > 1;
@@ -739,12 +757,7 @@ async function collectTelegram(source: Source, options: CollectOptions = {}) {
 
   // Feed the freight analyser with the eligible posts. It re-runs on edited text and logs the old text.
   const entries: Entry[] = saved
-    .filter(
-      (row) =>
-        row.text.trim() &&
-        row.published <= now + 60000 &&
-        row.published > now - RETENTION_DAYS * day,
-    )
+    .filter((row) => row.ingested)
     .map((row) => ({
       id: row.id,
       source: source.id,
@@ -773,6 +786,7 @@ async function collectTelegram(source: Source, options: CollectOptions = {}) {
       count: state.seen.size,
       subscribers: info.subscribers ?? source.subscribers ?? null,
       hiMark: hi,
+      updateGap,
       loMark: lo,
       backfillDone,
       posts: Number(stats?.posts || 0),
@@ -785,7 +799,7 @@ async function collectTelegram(source: Source, options: CollectOptions = {}) {
         Number(stats?.demand || 0),
         Number(stats?.spam || 0),
       ),
-      due: gap || !backfillDone ? now + 2 * 60000 : now + 15 * 60000,
+      due: updateGap || !backfillDone ? now + 2 * 60000 : now + 15 * 60000,
     })
     .where(eq(sources.id, source.id));
   void stopped;
@@ -957,6 +971,7 @@ async function collectEitaa(source: Source, options: CollectOptions = {}) {
   let hi = source.hiMark ?? null;
   let lo = source.loMark ?? null;
   let backfillDone = Boolean(source.backfillDone);
+  let updateGap = source.updateGap ?? null;
   let title = "";
   let subscribers = source.subscribers ?? null;
   let description = "";
@@ -994,32 +1009,20 @@ async function collectEitaa(source: Source, options: CollectOptions = {}) {
       .map((post) => post.date.slice(0, 10))
       .sort()[0];
     backfillDone = !lo || lo <= 1 || Boolean(newestDate && newestDate < cutoff);
-  } else if (options.latestOnly) {
-    // Startup pass only reads the newest page to respect Eitaa rate limits.
-    if (firstIds.length) hi = Math.max(hi, ...firstIds);
-    if (lo === null) lo = first.lo ?? null;
   } else {
-    let reached = firstIds.some((id) => id <= hi!);
-    if (!reached && first.before) {
-      let cursor = first.before;
-      for (let page = 0; page < UPDATE_MAX_PAGES - 1 && !reached; page++) {
-        let older;
-        try {
-          older = await load(cursor);
-        } catch {
-          break;
-        }
-        const ids = idsOf(older.posts);
-        reached = ids.some((id) => id <= hi!);
-        if (!ids.length || !older.before || older.before === cursor) break;
-        cursor = older.before;
-      }
-    }
-    const seenIds = [...seen.keys()]
-      .map(Number)
-      .filter((id) => Number.isFinite(id));
-    if (seenIds.length) hi = Math.max(hi!, ...seenIds);
-    if (!backfillDone && lo && lo > 1) {
+    ({ hi, updateGap } = await resumeUpdates(
+      source,
+      hi,
+      firstIds,
+      first.before,
+      Boolean(options.latestOnly),
+      async (cursor) => {
+        const result = await load(cursor);
+        return { before: result.before, ids: idsOf(result.posts) };
+      },
+    ));
+    if (lo === null) lo = first.lo ?? null;
+    if (!options.latestOnly && !backfillDone && lo && lo > 1) {
       for (let page = 0; page < BACKFILL_MAX_PAGES && !backfillDone; page++) {
         let older;
         try {
@@ -1050,6 +1053,7 @@ async function collectEitaa(source: Source, options: CollectOptions = {}) {
       count: posts.length,
       subscribers,
       hiMark: hi,
+      updateGap,
       loMark: lo,
       backfillDone,
       section: source.section || "ایتا",
@@ -1066,7 +1070,7 @@ async function collectEitaa(source: Source, options: CollectOptions = {}) {
         stored.stats.demand,
         0,
       ),
-      due: !backfillDone ? now + 2 * 60000 : now + 15 * 60000,
+      due: updateGap || !backfillDone ? now + 2 * 60000 : now + 15 * 60000,
     })
     .where(eq(sources.id, source.id));
   return { count: stored.count, seen: posts.length };
@@ -1198,7 +1202,12 @@ async function collectWeb(source: Source, provider: WebProvider) {
     );
   const results: WebSearchResult[] = [];
   const errors: string[] = [];
-  for (const query of platformQueries.slice(0, 3)) {
+  const start = source.hiMark ?? 0;
+  const queries = Array.from(
+    { length: 3 },
+    (_, index) => platformQueries[(start + index) % platformQueries.length],
+  );
+  for (const query of queries) {
     try {
       results.push(...(await searchProvider(provider, query, 6)));
     } catch (error) {
@@ -1209,7 +1218,11 @@ async function collectWeb(source: Source, provider: WebProvider) {
   if (!results.length && errors.length) throw new InputError(errors[0]);
   const { entries } = buildEntries(source.id, results);
   const count = await ingest(entries);
-  return { count, seen: results.length };
+  return {
+    count,
+    seen: results.length,
+    hiMark: (start + queries.length) % platformQueries.length,
+  };
 }
 
 async function collectTender(source: Source) {
@@ -1218,36 +1231,23 @@ async function collectTender(source: Source) {
   );
   if (!configSource) throw new InputError("منبع مناقصه ناشناخته است.");
   const urls = [configSource.url, ...configSource.urlsExtra];
-  let allItems: TenderItem[] = [];
+  let readable = false;
+  const chosen: TenderItem[] = [];
   for (const url of urls) {
     try {
       const html = await fetchTenderPage(url);
-      const extracted = extractTenderItems(html, configSource, url);
-      allItems = allItems.concat(extracted);
-      if (extracted.length) break;
+      const items = extractTenderItems(html, configSource, url);
+      readable ||= items.length > 0;
+      chosen.push(...items.filter(isFreightTender));
+      if (chosen.length) break;
     } catch {
-      // Try the next URL.
+      // An alternate URL may still serve the notice list.
     }
   }
-  const filtered = allItems.filter(isFreightTender);
-  const chosen = filtered.length ? filtered : allItems;
-  const entries = buildTenderEntries(
-    source.id,
-    chosen,
-    configSource.url,
-  );
-  const count = await ingest(entries);
-  const now = Date.now();
-  await db
-    .update(sources)
-    .set({
-      checked: now,
-      error: chosen.length ? "" : "آیتمی استخراج نشد.",
-      count: chosen.length,
-      due: now + 12 * 60 * 60 * 1000,
-    })
-    .where(eq(sources.id, source.id));
-  return { count, seen: chosen.length };
+  if (!readable)
+    throw new InputError("فهرست مناقصه قابل دریافت یا خواندن نیست.");
+  const entries = buildTenderEntries(source.id, chosen, configSource.url);
+  return { count: await ingest(entries), seen: chosen.length };
 }
 
 async function collect(source: Source, options: CollectOptions = {}) {
@@ -1259,6 +1259,12 @@ async function collect(source: Source, options: CollectOptions = {}) {
   if (source.id === "web:tavily") return collectWeb(source, "tavily");
   if (source.id === "web:firecrawl") return collectWeb(source, "firecrawl");
   if (source.id.startsWith("tender:")) return collectTender(source);
+  if (platform === "feed" || platform === "social") {
+    const config = connectors().find((row) => row.id === source.id);
+    if (!config) throw new InputError("تنظیمات منبع در دسترس نیست.");
+    const rows = await fetchConnector(config);
+    return { count: await ingest(rows), seen: rows.length };
+  }
   const url = feeds[source.id];
   if (!url) throw new InputError("منبع ناشناخته است.");
   const response = await fetch(url, {
@@ -1277,32 +1283,42 @@ async function collect(source: Source, options: CollectOptions = {}) {
 }
 
 async function runCollect(list: (typeof sources.$inferSelect)[]) {
-  const now = Date.now();
   let checked = 0;
   let errors = 0;
   let count = 0;
   for (const source of list) {
+    const now = Date.now();
     const [lease] = await db
       .update(sources)
       .set({ due: now + 2 * 60000 })
-      .where(and(eq(sources.id, source.id), eq(sources.due, source.due)))
+      .where(
+        and(
+          eq(sources.enabled, true),
+          eq(sources.id, source.id),
+          eq(sources.due, source.due),
+        ),
+      )
       .returning({ id: sources.id });
     if (!lease) continue;
     let ingested = 0;
     let error = "";
     let seen = 0;
+    let hiMark: number | undefined;
     try {
       const result = await collect(source);
+      if ("hiMark" in result && typeof result.hiMark === "number")
+        hiMark = result.hiMark;
       ingested = result.count;
       seen = result.seen;
     } catch (failure) {
       error =
-        failure instanceof InputError
+        failure instanceof InputError || failure instanceof ConnectorError
           ? failure.message
           : "دریافت یا پردازش منبع ناموفق بود. دوباره تلاش کنید.";
     }
     if (error) {
-      const permanent = permanentTelegramError(error);
+      const permanent =
+        channelId.test(source.id) && permanentTelegramError(error);
       await db
         .update(sources)
         .set({
@@ -1313,9 +1329,20 @@ async function runCollect(list: (typeof sources.$inferSelect)[]) {
         })
         .where(eq(sources.id, source.id));
     } else if (!channelId.test(source.id)) {
+      const interval = source.id.startsWith("tender:")
+        ? 12 * hour
+        : /^(feed|social):/.test(source.id)
+          ? 15 * 60000
+          : 45 * 60000;
       await db
         .update(sources)
-        .set({ checked: now, error: "", count: seen, due: now + 45 * 60000 })
+        .set({
+          checked: now,
+          error: "",
+          count: seen,
+          hiMark,
+          due: now + interval,
+        })
         .where(eq(sources.id, source.id));
     }
     checked++;
@@ -1326,7 +1353,7 @@ async function runCollect(list: (typeof sources.$inferSelect)[]) {
 }
 
 export async function synchronize(id?: string, scheduled = false) {
-  await initialize();
+  await initialize(!scheduled);
   const now = Date.now();
   const due = scheduled
     ? lte(sources.due, now)
@@ -1362,7 +1389,7 @@ async function startupCollect(
       return {
         count: 0,
         error:
-          failure instanceof InputError
+          failure instanceof InputError || failure instanceof ConnectorError
             ? failure.message
             : "دریافت یا پردازش منبع ناموفق بود. دوباره تلاش کنید.",
       };

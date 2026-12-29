@@ -388,3 +388,49 @@ describe("startup automatic monitoring", () => {
     ).toBe(true);
   });
 });
+
+describe("resumable channel updates", () => {
+  it("finishes a gap before advancing beyond posts that arrived during the walk", async () => {
+    const { resumeUpdates } = await import("./monitor");
+    const source = {
+      id: "tg:testbar",
+      name: "test",
+      enabled: true,
+      count: 0,
+      checked: null,
+      error: "",
+    };
+    const older = vi
+      .fn()
+      .mockResolvedValueOnce({ before: 130, ids: [140, 130] })
+      .mockResolvedValueOnce({ before: 99, ids: [120, 100, 99] });
+    const first = await resumeUpdates(
+      source,
+      100,
+      [170, 150],
+      150,
+      true,
+      older,
+    );
+    expect(first).toEqual({ hi: 100, updateGap: { before: 150, top: 170 } });
+    const second = await resumeUpdates(
+      { ...source, ...first },
+      100,
+      [210, 180],
+      180,
+      false,
+      older,
+    );
+    expect(second.updateGap?.before).toBe(130);
+    const third = await resumeUpdates(
+      { ...source, ...second },
+      100,
+      [220, 200],
+      200,
+      false,
+      older,
+    );
+    expect(third).toEqual({ hi: 170, updateGap: null });
+    expect(older.mock.calls).toEqual([[150], [130]]);
+  });
+});
