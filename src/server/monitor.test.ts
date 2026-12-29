@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { catalog } from "./channels";
 import { messengerCatalog } from "./messenger-channels";
-import { channelId, runStartupSync } from "./monitor";
+import { channelId, ingest, runStartupSync } from "./monitor";
 import { resetRubikaState } from "./rubika";
 
 const NOW = Date.parse("2026-12-20T10:00:00Z");
@@ -9,6 +9,7 @@ const POST_AT = "2026-12-20T09:00:00+00:00";
 
 const mock = vi.hoisted(() => ({
   sources: [] as Record<string, unknown>[],
+  messages: [] as Record<string, unknown>[],
   updates: [] as { table: string; values: Record<string, unknown> }[],
   inserts: [] as { table: string; values: unknown }[],
   telegramStats: {
@@ -45,6 +46,7 @@ vi.mock("../../db/index", async () => {
           const read = async () => {
             const name = nameOf(table);
             if (name === "sources") return mock.sources;
+            if (name === "messages") return mock.messages;
             if (name === "telegram_posts") return [mock.telegramStats];
             if (name === "channel_posts") return [mock.channelStats];
             return [];
@@ -195,6 +197,7 @@ describe("startup automatic monitoring", () => {
     delete process.env.RUBIKA_ACCOUNT_SESSION;
     resetRubikaState();
     mock.sources = [];
+    mock.messages = [];
     mock.updates = [];
     mock.inserts = [];
     mock.telegramStats = { posts: 1, demand: 0, lastPost: NOW, spam: 0 };
@@ -206,6 +209,24 @@ describe("startup automatic monitoring", () => {
     delete process.env.RUBIKA_BOT_TOKEN;
     resetRubikaState();
     vi.useRealTimers();
+  });
+
+  it("keeps operator decisions when a page gains a publication date", async () => {
+    const entry = {
+      id: "web:test",
+      source: "web:tavily",
+      url: "https://example.org/load",
+      text: "اعلام بار از تهران به تبریز",
+      published: NOW - 1000,
+      publicationEstimated: false,
+    };
+    mock.messages = [{ ...entry, published: NOW, estimated: true }];
+    expect(await ingest([entry])).toBe(1);
+    const update = mock.updates[0].values;
+    expect(update.published).toBe(entry.published);
+    for (const key of ["verdict", "reviewed", "note"])
+      expect(update).not.toHaveProperty(key);
+    expect(mock.inserts).toHaveLength(0);
   });
 
   it("runs latestOnly so startup reads only the newest page of each channel", async () => {

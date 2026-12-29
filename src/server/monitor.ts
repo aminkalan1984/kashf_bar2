@@ -353,6 +353,18 @@ export async function ingest(entries: Entry[], news = false) {
   if (fresh.length)
     await db.insert(messages).values(fresh).onConflictDoNothing();
   for (const entry of changed.filter((row) => existing.has(row.id))) {
+    if (existing.get(entry.id)!.text === entry.text) {
+      // Date enrichment must not reset an operator's verdict or log a text edit.
+      await db
+        .update(messages)
+        .set({
+          published: entry.published,
+          url: entry.url,
+          analysis: entry.analysis,
+        })
+        .where(and(eq(messages.id, entry.id), eq(messages.text, entry.text)));
+      continue;
+    }
     await db.transaction(async (transaction) => {
       await transaction.insert(events).values({
         message: entry.id,
