@@ -595,6 +595,8 @@ async function perform(body: z.infer<typeof command>) {
       return health();
     case "search":
     case "partner-v1": {
+      if (body.criteria.capacity && process.env.KASHF_PILOT_APPROVED !== "1")
+        throw new InputError("تطبیق ظرفیت پس از تأیید پایلوت فعال می‌شود.");
       const data = await snapshot(false);
       const results = searchLoads(data.items, body, data.now);
       if (body.action === "partner-v1") return results;
