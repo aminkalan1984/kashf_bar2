@@ -114,7 +114,11 @@ export class InputError extends Error {
 export type Entry = Pick<
   RecordItem,
   "source" | "id" | "url" | "published" | "text"
-> & { publicationEstimated?: boolean; updateOnly?: boolean };
+> & {
+  publicationEstimated?: boolean;
+  reuseUrl?: boolean;
+  updateOnly?: boolean;
+};
 
 // Telegram web collector settings, adapted from kashfe_bar/freightmvp/telegram.py for a
 // scheduled server job: small page budgets per run, resumable cursors in the sources row.
@@ -337,6 +341,7 @@ export async function ingest(entries: Entry[], news = false) {
     .select({
       id: messages.id,
       text: messages.text,
+      url: messages.url,
       published: messages.published,
       estimated: sql<
         boolean | null
@@ -361,8 +366,15 @@ export async function ingest(entries: Entry[], news = false) {
         ),
       );
   const pendingEntries: Entry[] = [];
-  for (const { updateOnly, ...entry } of batch) {
+  for (const { updateOnly, reuseUrl, ...entry } of batch) {
     const old = existing.get(entry.id);
+    if (old && updateOnly && entry.source.startsWith("feed:")) {
+      if (reuseUrl) entry.url = old.url;
+      if (entry.text === "لغو شد")
+        entry.text = old.text.startsWith("لغو شد")
+          ? old.text
+          : "لغو شد\n" + old.text;
+    }
     if (
       (!old && !updateOnly) ||
       (old &&

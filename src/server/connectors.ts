@@ -313,7 +313,7 @@ export function parseConnector(
     entries.push({
       id: source.id + ":" + hash(post.id || url),
       source: source.id,
-      ...(updateOnly ? { updateOnly: true } : {}),
+      ...(updateOnly ? { updateOnly: true, reuseUrl: !post.url } : {}),
       text,
       published,
       url,
