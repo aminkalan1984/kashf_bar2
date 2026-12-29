@@ -1389,7 +1389,9 @@ async function runCollect(ids: string[], manual = false) {
       totals.count += result.count;
     } catch (failure) {
       const known =
-        failure instanceof InputError || failure instanceof ConnectorError;
+        failure instanceof InputError ||
+        failure instanceof ConnectorError ||
+        failure instanceof MessengerError;
       const error = known
         ? failure.message
         : "دریافت یا پردازش منبع ناموفق بود. دوباره تلاش کنید.";
