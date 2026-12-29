@@ -1,0 +1,1188 @@
+{
+  "meta": {
+    "name": "producers-tenders-monitor",
+    "version": 1,
+    "generated_at": "2026-12-26",
+    "description": "تنظیمات پایش صفحات مناقصه و آگهی تولیدکنندگان پنج صنعت (سیمان، فولاد، پتروشیمی/پالایش، غذایی، دارویی).",
+    "source_file": "research/transport-sources.csv",
+    "industries": [
+      "cement",
+      "steel",
+      "petrochem",
+      "food",
+      "pharma"
+    ],
+    "selector_confidence": {
+      "true": "سلکتور با دریافت واقعی صفحه بررسی شد.",
+      "false": "صفحه در دسترس بود یا نبود؛ سلکتور تأیید نشد و باید قبل از اجرا بازبینی شود."
+    },
+    "probe_date": "2026-12-26",
+    "notes": [
+      "verified فقط به معنی بررسی سلکتور است، نه بازبودن مناقصه.",
+      "برای منابع 403/307/پویا از مرورگر بی‌سر (method=browser) استفاده کنید.",
+      "تاریخ انتشار و مهلت را از عنوان یا متن ردیف با الگوی تاریخ شمسی استخراج کنید."
+    ]
+  },
+  "defaults": {
+    "enabled": true,
+    "method": "html",
+    "follow_redirects": true,
+    "timeout_seconds": 25,
+    "interval_seconds": 2,
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+    "schedule_cron": "0 */12 * * *",
+    "max_pages": 2,
+    "fetch_detail": true,
+    "download_pdf": true,
+    "keywords_include": [
+      "حمل",
+      "بارگیری",
+      "تخلیه",
+      "حمل و نقل",
+      "کرایه",
+      "ناوگان",
+      "بارنامه",
+      "لجستیک",
+      "پیمانکار حمل",
+      "تریلی",
+      "کامیون",
+      "کانتینر",
+      "ریلی",
+      "دریایی",
+      "فله",
+      "جابه‌جایی",
+      "توزیع",
+      "ترابری"
+    ],
+    "keywords_exclude": [
+      "مسافر",
+      "تاکسی",
+      "استخدام کارشناس",
+      "خرید تجهیزات",
+      "خدمات نظافت"
+    ],
+    "date_pattern": "([۱۲۳۴۵۶۷۸۹۰0-9]{4}\\s*[/\\-]\\s*[۰-۹0-9]{1,2}\\s*[/\\-]\\s*[۰-۹0-9]{1,2})",
+    "selectors": {
+      "list_container": null,
+      "item": null,
+      "title": null,
+      "link": null,
+      "date": null,
+      "pdf": null,
+      "pagination": null
+    }
+  },
+  "sources": [
+    {
+      "id": "cement-jovein",
+      "industry": "cement",
+      "company": "سیمان جوین",
+      "url": "https://joveincement.com/tenders",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.tb-body",
+        "item": "div.tb-body > div.tb-row",
+        "title": {
+          "selector": "a[href^='/tenders/']",
+          "attr": "href_slug"
+        },
+        "link": "a[href^='/tenders/']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "عنوان کامل در اسلاگ لینک است (/tenders/48/...). متن لینک فقط «شرکت در مناقصه» است."
+    },
+    {
+      "id": "cement-yasuj",
+      "industry": "cement",
+      "company": "سیمان یاسوج",
+      "url": "https://yasujcement.ir/Posts.aspx?c=38",
+      "type": "tender_table",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "#ctl00_ContentPlaceHolder1_GridView1",
+        "item": "#ctl00_ContentPlaceHolder1_GridView1 tr",
+        "title": {
+          "selector": "td",
+          "attr": "text"
+        },
+        "link": "a[href$='.pdf']",
+        "date": null,
+        "pdf": "a[href$='.pdf']",
+        "pagination": null
+      },
+      "notes": "تاریخ و عنوان در متن ردیف است (مثال: تجدیدآگهی مناقصه حمل مازوت 1405/08/19). مزایده‌ها: Posts.aspx?c=37."
+    },
+    {
+      "id": "cement-khash",
+      "industry": "cement",
+      "company": "سیمان خاش",
+      "url": "https://khashcement.ir/fa/%D9%85%D9%86%D8%A7%D9%82%D8%B5%D9%87-%D8%B3%DB%8C%D9%85%D8%A7%D9%86-%D8%AE%D8%A7%D8%B4",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": "div.block",
+        "title": {
+          "selector": "div.block h2, div.block h3, div.block a",
+          "attr": "text"
+        },
+        "link": "div.block a[href]",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "صفحه باز شد و div.block دیده شد، اما سلکتور عنوان/تاریخ تأیید نشد. مزایده: /fa/مزایده. پرتال حمل: https://es.khashcement.ir:447/ (ورود)."
+    },
+    {
+      "id": "cement-dorood",
+      "industry": "cement",
+      "company": "سیمان دورود",
+      "url": "https://dcementco.com/-/%D9%85%D9%86%D8%A7%D9%82%D8%B5%D8%A7%D8%AA/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.elementor-posts-container",
+        "item": "article.elementor-post",
+        "title": {
+          "selector": ".elementor-post__title",
+          "attr": "text"
+        },
+        "link": "a.elementor-post__thumbnail__link",
+        "date": ".elementor-post__date",
+        "pdf": null,
+        "pagination": "div.elementor-pagination a.page-numbers"
+      },
+      "urls_extra": [
+        "https://dcementco.com/-/%D9%85%D8%B2%D8%A7%DB%8C%D8%AF%D8%A7%D8%AA/"
+      ],
+      "notes": "آرشیو هم دارد؛ نمونه حمل: «عملیات بارگیری از معدن ... و بارگیری و حمل و جابجایی»."
+    },
+    {
+      "id": "cement-mehriz",
+      "industry": "cement",
+      "company": "سیمان تجارت مهریز",
+      "url": "https://mtecement.com/%D9%85%D9%86%D8%A7%D9%82%D8%B5%D9%87-%D9%88-%D9%85%D8%B2%D8%A7%DB%8C%D8%AF%D9%87/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.w-grid-list",
+        "item": "div.w-grid-list > article.w-grid-item",
+        "title": {
+          "selector": "article h2, article h3, .w-post-elm.post_title",
+          "attr": "text"
+        },
+        "link": "article a[href]",
+        "date": ".w-post-elm.post_date",
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "سلکتور آیتم تأیید شد؛ سلکتور تاریخ تأیید نشد. سامانه اعلام بار: cementdelivery.mtecement.com:27486."
+    },
+    {
+      "id": "cement-nahavand",
+      "industry": "cement",
+      "company": "سیمان نهاوند",
+      "url": "https://nahavandcement.com/tender-hall/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.w-grid-list",
+        "item": "div.w-grid-list > article.w-grid-item",
+        "title": {
+          "selector": "article h2, article h3",
+          "attr": "text"
+        },
+        "link": "article a[href]",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "urls_extra": [
+        "https://nahavandcement.com/auction-hall/"
+      ],
+      "notes": "پرتال حمل: rahkaran.nahavandcement.com/hamlportal (ورود)."
+    },
+    {
+      "id": "cement-bojnord",
+      "industry": "cement",
+      "company": "سیمان بجنورد",
+      "url": "https://www.bojnordcement.com/%D8%A2%DA%AF%D9%87%DB%8C-%D9%87%D8%A7%DB%8C-%D9%85%D9%86%D8%A7%D9%82%D8%B5%D9%87/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": "a[href*='/wp-content/uploads/'][href$='.pdf']",
+        "title": {
+          "selector": "a[href$='.pdf']",
+          "attr": "text"
+        },
+        "link": "a[href$='.pdf']",
+        "date": null,
+        "pdf": "a[href$='.pdf']",
+        "pagination": null
+      },
+      "urls_extra": [
+        "https://www.bojnordcement.com/#tender-section"
+      ],
+      "notes": "صفحه باز شد؛ آیتم‌ها به‌صورت PDF و بلوک‌های Beaver Builder هستند و سلکتور پایدار تأیید نشد."
+    },
+    {
+      "id": "cement-shahrekord",
+      "industry": "cement",
+      "company": "سیمان شهرکرد",
+      "url": "https://www.shahrekordcement.com/tender/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.ue-grid",
+        "item": "div.ue-grid-item",
+        "title": {
+          "selector": "div.ue-grid-item h2, div.ue-grid-item h3, div.ue-grid-item a",
+          "attr": "text"
+        },
+        "link": "div.ue-grid-item a[href*='/tender/']",
+        "date": {
+          "selector": "div.ue-grid-item",
+          "attr": "text",
+          "regex": "تاریخ انتشار:\\s*([۰-۹0-9]{1,2}\\s+\\S+\\s+[۰-۹0-9]{4})"
+        },
+        "pdf": "a[href$='.pdf']",
+        "pagination": null
+      },
+      "notes": "سلکتور آیتم و الگوی متن تاریخ تأیید شد."
+    },
+    {
+      "id": "cement-saveh",
+      "industry": "cement",
+      "company": "سیمان ساوه",
+      "url": "https://savehcement.com/tenders/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.cz_posts_container",
+        "item": "div.cz_posts_container > div.clr.mb30",
+        "title": {
+          "selector": ".cz_post_title a",
+          "attr": "text"
+        },
+        "link": ".cz_post_title a",
+        "date": ".cz_post_date",
+        "pdf": null,
+        "pagination": "div.nav-links a.page-numbers"
+      },
+      "notes": "سلکتور آیتم، عنوان و صفحه‌بندی تأیید شد؛ سلکتور تاریخ باید بازبینی شود."
+    },
+    {
+      "id": "cement-tehran",
+      "industry": "cement",
+      "company": "سیمان تهران",
+      "url": "https://tehrancement.co.ir/%D9%85%D9%86%D8%A7%D9%82%D8%B5%D9%87-%D9%87%D8%A7%DB%8C-%D9%81%D8%B9%D8%A7%D9%84-%D8%B3%DB%8C%D9%85%D8%A7%D9%86-%D8%AA%D9%87%D8%B1%D8%A7%D9%86/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.pp-posts",
+        "item": "div.pp-posts > div.pp-post-wrap",
+        "title": {
+          "selector": ".pp-post-content-wrap a, .pp-post-title",
+          "attr": "text"
+        },
+        "link": ".pp-post-content-wrap a, a.pp-post-thumbnail",
+        "date": ".pp-post-event-date",
+        "pdf": null,
+        "pagination": null
+      },
+      "urls_extra": [
+        "https://tehrancement.co.ir/%D9%85%D8%B2%D8%A7%DB%8C%D8%AF%D9%87-%D9%87%D8%A7%DB%8C-%D9%81%D8%B9%D8%A7%D9%84-%D8%B3%DB%8C%D9%85%D8%A7%D9%86-%D8%AA%D9%87%D8%B1%D8%A7%D9%86/"
+      ],
+      "notes": "سلکتور آیتم و تاریخ تأیید شد."
+    },
+    {
+      "id": "cement-shargh",
+      "industry": "cement",
+      "company": "سیمان شرق",
+      "url": "https://sharghcement.ir/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 403,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender'], a[href*='آگهی']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "درخواست ساده 403 داد. با مرورگر بی‌سر و هدرهای کامل تلاش کنید. سامانه TCS: http://31.25.94.85:53785/it_sys/login.php."
+    },
+    {
+      "id": "cement-delijan",
+      "industry": "cement",
+      "company": "سیمان دلیجان",
+      "url": "https://delijancement.com/tenders/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": null,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": "article",
+        "title": {
+          "selector": "article h2, article h3",
+          "attr": "text"
+        },
+        "link": "article a[href]",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "آرشیو است و آگهی‌های قدیمی (۱۴۰۰) دارد. در این بررسی دریافت نشد."
+    },
+    {
+      "id": "cement-masjedsoleyman",
+      "industry": "cement",
+      "company": "سیمان خوزستان",
+      "url": "https://khuzestan-cement.ir/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": null,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender'], a[href*='مناقص']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "صفحه فهرست شرکت‌های حمل دارد؛ صفحه مناقصه اختصاصی در منبع تأیید نشد."
+    },
+    {
+      "id": "steel-msc",
+      "industry": "steel",
+      "company": "فولاد مبارکه",
+      "url": "https://www.msc.ir/ar-UA/Portal/1/Articles/view/17765/2340",
+      "type": "article_archive",
+      "method": "html",
+      "access": "public",
+      "probe_status": null,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": "article",
+        "title": {
+          "selector": "h1, .article-title",
+          "attr": "text"
+        },
+        "link": "a[href*='tender'], a[href*='%D9%85%D9%86%D8%A7%D9%82%D8%B5'], a[href*='%D9%85%D8%B2%D8%A7%DB%8C%D8%AF']",
+        "date": null,
+        "pdf": "a[href$='.pdf']",
+        "pagination": null
+      },
+      "notes": "آگهی ۱۴۰۱ است. صفحات مناقصه جاری باید از پورتال شرکت پیدا شود."
+    },
+    {
+      "id": "steel-oxin",
+      "industry": "steel",
+      "company": "فولاد اکسین خوزستان",
+      "url": "https://oxinsteel.ir/auctions-and-tenders/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": null,
+        "item": "div.row.result-item",
+        "title": {
+          "selector": "div.col-content a, div.col-content h2",
+          "attr": "text"
+        },
+        "link": "div.col-content a[href]",
+        "date": null,
+        "pdf": null,
+        "pagination": "div.pagination a.page-numbers"
+      },
+      "notes": "سلکتور آیتم، لینک و صفحه‌بندی تأیید شد. سلکتور تاریخ باید از متن آیتم استخراج شود."
+    },
+    {
+      "id": "steel-iasco",
+      "industry": "steel",
+      "company": "فولاد آلیاژی ایران",
+      "url": "https://www.iasco.ir/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": null,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender'], a[href*='مناقص']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "دریافت ساده با خطای SSL متوقف شد؛ با مرورگر بی‌سر یا http://www.iasco.ir/ بررسی کنید."
+    },
+    {
+      "id": "steel-nicico",
+      "industry": "steel",
+      "company": "ملی صنایع مس ایران",
+      "url": "https://www.nicico.com/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": null,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender'], a[href*='مناقص']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "خطای DNS در محیط بررسی؛ از شبکه دیگر یا مرورگر تست کنید."
+    },
+    {
+      "id": "petro-akpc",
+      "industry": "petrochem",
+      "company": "پتروشیمی امیرکبیر",
+      "url": "https://www.akpc.ir/fa/tender",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 404,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='/fa/tender/']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "نشانی فهرست 404 داد. صفحه آگهی مشخص: https://www.akpc.ir/fa/tender/88/ (شماره AK-BID-P-1401-16). مسیر فهرست را از منوی سایت پیدا کنید."
+    },
+    {
+      "id": "petro-jppc",
+      "industry": "petrochem",
+      "company": "پتروشیمی جم‌پیلن",
+      "url": "https://www.jppc.ir/fa/tendersauction",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender'], a[href*='auction']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "صفحه باز شد اما فهرست آگهی‌ها در HTML اولیه دیده نشد؛ احتمال بارگذاری با JS. آگهی نمونه ۱۴۰۳-۴۰."
+    },
+    {
+      "id": "petro-tzorc",
+      "industry": "petrochem",
+      "company": "پالایش نفت تبریز",
+      "url": "https://tzorc.ir/Recall/RecallList",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": "table tbody tr, .recall-row",
+        "title": {
+          "selector": "a[href*='RecallDetail']",
+          "attr": "text"
+        },
+        "link": "a[href*='RecallDetail']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "لینک آگهی با RecallDetail?RecallId= است. سلکتور جدول/آیتم تأیید نشد. مزایده: /Recall/RecallList?RoleId=4."
+    },
+    {
+      "id": "petro-bipc",
+      "industry": "petrochem",
+      "company": "پتروشیمی بندرامام",
+      "url": "https://bipc.ir/fa/auctions/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 307,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='auction'], a[href*='tender']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "ریدایرکت 307؛ نشانی نهایی را ذخیره کنید. پرتال تأمین‌کنندگان: https://supplier.bipc.ir/."
+    },
+    {
+      "id": "petro-jpcomplex",
+      "industry": "petrochem",
+      "company": "پتروشیمی جم",
+      "url": "https://jpcomplex.ir/tender-fa/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 404,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "404. مسیر درست را از منوی اصلی پیدا کنید. SRM: https://srm.jpcomplex.com/ (ورود)."
+    },
+    {
+      "id": "petro-mpc",
+      "industry": "petrochem",
+      "company": "پتروشیمی مارون",
+      "url": "https://www.mpc.ir/fa/tenders-and-auctionss",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": ".offer-card",
+        "title": {
+          "selector": ".offer-card a, .offer-card h3",
+          "attr": "text"
+        },
+        "link": ".offer-card a[href]",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "کلاس offer-card دیده شد؛ سلکتور آیتم تأیید نشد."
+    },
+    {
+      "id": "petro-nopc",
+      "industry": "petrochem",
+      "company": "پتروشیمی نوری",
+      "url": "https://www.nopc.co/fa/tenderandauction/tender",
+      "type": "tender_table",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "table.table-striped",
+        "item": "table.table-striped > tbody > tr",
+        "title": {
+          "selector": "td a",
+          "attr": "text"
+        },
+        "link": "td a[href]",
+        "date": "td",
+        "pdf": "a[href$='.pdf']",
+        "pagination": null
+      },
+      "urls_extra": [
+        "https://www.nopc.co/fa/tender/rss/2",
+        "https://www.nopc.co/fa/tender/archive/2"
+      ],
+      "notes": "جدول ASP.NET با صفحه‌بندی postback. فید RSS در /fa/tender/rss/2 وجود دارد و برای پایش سبک‌تر مناسب است."
+    },
+    {
+      "id": "petro-arvand",
+      "industry": "petrochem",
+      "company": "پتروشیمی اروند",
+      "url": "http://arvandpvc.ir/%D9%85%D9%86%D8%A7%D9%82%D8%B5%D9%87-%D9%88-%D9%85%D8%B2%D8%A7%DB%8C%D8%AF%D9%87",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='%D9%85%D9%86%D8%A7%D9%82%D8%B5']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "صفحه باز شد اما آیتمی با سلکتور پایدار پیدا نشد؛ محتوا ممکن است با JS بیاید."
+    },
+    {
+      "id": "petro-paupc",
+      "industry": "petrochem",
+      "company": "پتروشیمی پردیس",
+      "url": "https://paupc.ir/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender'], a[href*='مناقص']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "صفحه اصلی باز شد؛ نشانی فهرست مناقصه از منو استخراج شود. سامانه تأمین‌کنندگان دارد."
+    },
+    {
+      "id": "petro-spc",
+      "industry": "petrochem",
+      "company": "پتروشیمی شیراز",
+      "url": "https://spc.co.ir/fa-IR/DouranPortal/4935",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='Tender'], a[href*='tender']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "پرتال دورن. لینک «مناقصات اجرایی»: HomePage.aspx?TabID=4655&Site=DouranPortal&Lang=fa-IR."
+    },
+    {
+      "id": "petro-tpco",
+      "industry": "petrochem",
+      "company": "پتروشیمی تبریز",
+      "url": "http://tpco.ir/fa-IR/DouranPortal/4364/page/%D8%A2%DA%AF%D9%87%DB%8C-%D9%87%D8%A7",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "table.grid#ctl01_ctl05_dlTender",
+        "item": "table.grid#ctl01_ctl05_dlTender tr",
+        "title": {
+          "selector": "td",
+          "attr": "text"
+        },
+        "link": "a[href*='TenderAttachment.aspx']",
+        "date": {
+          "selector": "table[id]",
+          "attr": "text",
+          "regex": "تاريخ شروع:\\s*([۰-۹0-9/]{8,10})"
+        },
+        "pdf": "a[href*='TenderAttachment.aspx']",
+        "pagination": null
+      },
+      "notes": "عنوان و تاریخ شروع/انقضا در ردیف‌ها و جدول‌های پیوست است. مزایده: /fa-IR/DouranPortal/4363/."
+    },
+    {
+      "id": "petro-khpc",
+      "industry": "petrochem",
+      "company": "پتروشیمی خراسان",
+      "url": "https://khpc.ir/tenders-and-auctions",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 403,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender'], a[href*='auction']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "درخواست ساده 403 داد؛ با مرورگر بی‌سر امتحان کنید."
+    },
+    {
+      "id": "petro-kpic",
+      "industry": "petrochem",
+      "company": "پتروشیمی کرمانشاه",
+      "url": "https://kpic.ir/?fkeyid=&siteid=1&pageid=167",
+      "type": "tender_table",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "table#table2",
+        "item": "table#table2 tr",
+        "title": {
+          "selector": "td:first-child",
+          "attr": "text"
+        },
+        "link": "table#table2 a[href]",
+        "date": "td:nth-child(2)",
+        "pdf": "table#table2 a[href$='.pdf']",
+        "pagination": null
+      },
+      "urls_extra": [
+        "https://kpic.ir/?fkeyid=&siteid=1&pageid=168"
+      ],
+      "notes": "ستون‌ها: عنوان مناقصه، تاریخ انتشار، آخرین مهلت. مزایده: pageid=168."
+    },
+    {
+      "id": "petro-eorc",
+      "industry": "petrochem",
+      "company": "پالایش نفت اصفهان",
+      "url": "https://srm.eorc.ir/home",
+      "type": "srm_portal",
+      "method": "browser",
+      "access": "login",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": "div.ph-card",
+        "item": "div.ph-card",
+        "title": {
+          "selector": "button",
+          "attr": "text"
+        },
+        "link": "a[href*='tender'], a[href*='%D9%85%D9%86%D8%A7%D9%82%D8%B5'], a[href*='%D9%85%D8%B2%D8%A7%DB%8C%D8%AF']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "دکمه‌های ASP.NET postback برای «مناقصه» و «مزایده» (ucControl$bttBidList / bttAuctionList). با Playwright کلیک و جدول را بخوانید. بخشی نیازمند ورود است."
+    },
+    {
+      "id": "petro-abadan",
+      "industry": "petrochem",
+      "company": "پالایش نفت آبادان",
+      "url": "https://www.abadan-ref.ir/%D9%81%D8%B1%D8%A7%D8%AE%D9%88%D8%A7%D9%86-%D9%87%D8%A7",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.row",
+        "item": "div.row > div.col-xl-4.col-lg-6",
+        "title": {
+          "selector": "div.col-xl-4 a, div.col-xl-4 h3",
+          "attr": "text"
+        },
+        "link": "a[href]",
+        "date": {
+          "selector": "div.col-xl-4",
+          "attr": "text",
+          "regex": "تاریخ ثبت:\\s*([۰-۹0-9/]{8,10})"
+        },
+        "pdf": "a[href$='.pdf']",
+        "pagination": null
+      },
+      "notes": "آیتم‌ها شامل «تاریخ ثبت» و «شماره فراخوان» هستند؛ regex تاریخ از متن آیتم."
+    },
+    {
+      "id": "petro-sorc",
+      "industry": "petrochem",
+      "company": "پالایش نفت شیراز",
+      "url": "https://sorc.ir/table/",
+      "type": "tender_table",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 403,
+      "verified": false,
+      "selectors": {
+        "list_container": "table",
+        "item": "table tr",
+        "title": {
+          "selector": "td",
+          "attr": "text"
+        },
+        "link": "table a[href]",
+        "date": "td",
+        "pdf": "a[href$='.pdf']",
+        "pagination": null
+      },
+      "notes": "403 در درخواست ساده. جدول مناقصات."
+    },
+    {
+      "id": "petro-korc",
+      "industry": "petrochem",
+      "company": "پالایش نفت کرمانشاه",
+      "url": "https://www.korc.ir/Tender",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": null,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender'], a[href*='Tender']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "اتصال رد شد (Connection refused). شبکه/پورت را بررسی کنید."
+    },
+    {
+      "id": "petro-lorc",
+      "industry": "petrochem",
+      "company": "پالایش نفت لاوان",
+      "url": "https://lorc.ir/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 403,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender'], a[href*='مزایده']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "403. صفحه «مناقصه‌ها و مزایدات» را با مرورگر باز کنید."
+    },
+    {
+      "id": "petro-epciran",
+      "industry": "petrochem",
+      "company": "پتروشیمی اصفهان",
+      "url": "https://epciran.com/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": null,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='tender'], a[href*='مناقص']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "Timeout در بررسی. فهرست مناقصه‌ها شامل «خدمات حمل و نقل و تأمین خودروی سواری با راننده» است."
+    },
+    {
+      "id": "food-pegah",
+      "industry": "food",
+      "company": "پخش سراسری بازار گستر پگاه",
+      "url": "https://pegah.ir/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='%D9%85%D9%86%D8%A7%D9%82%D8%B5'], a[href*='tender']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "در HTML اولیه لینک مناقصه دیده نشد. نشانی صفحه «مناقصات و مزایدات» را از منو یا جست‌وجوی سایت پیدا کنید."
+    },
+    {
+      "id": "food-urmia-pegah",
+      "industry": "food",
+      "company": "پگاه آذربایجان غربی",
+      "url": "https://urmia.pegah.ir/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": null,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='%D9%85%D9%86%D8%A7%D9%82%D8%B5'], a[href*='tender']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "Timeout در بررسی. نمونه آگهی: مناقصه عمومی حمل شیر خام."
+    },
+    {
+      "id": "food-zartarabar",
+      "industry": "food",
+      "company": "زرترابر (گروه زر)",
+      "url": "http://zartarabar.ir/Home/CargoNotifications",
+      "type": "load_board",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 500,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='CargoNotifications']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "خطای 500 سرور در بررسی. سامانه اعلام بار؛ ممکن است فقط با مرورگر کار کند."
+    },
+    {
+      "id": "food-pakdairy",
+      "industry": "food",
+      "company": "لبنیات پاک",
+      "url": "https://pakdairy.com/tenders",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='/tender']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "صفحه با Tailwind ساخته شده و آیتم‌های قابل‌تشخیص در HTML اولیه نبودند. آگهی حمل مشخص تأیید نشد."
+    },
+    {
+      "id": "pharma-sgco",
+      "industry": "pharma",
+      "company": "داروسازی شهید قاضی",
+      "url": "https://sgco-infusion.com/Blog/Cat/2",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.grid-list",
+        "item": "div.grid-list > div.grid-item",
+        "title": {
+          "selector": "div.grid-item a, div.grid-item h2, div.grid-item h3",
+          "attr": "text"
+        },
+        "link": "a[href*='/Blog/Post/']",
+        "date": {
+          "selector": "div.grid-item",
+          "attr": "text",
+          "regex": "([۰-۹0-9]{4}/[۰-۹0-9]{2}/[۰-۹0-9]{2})"
+        },
+        "pdf": "a[href$='.pdf']",
+        "pagination": "div.list-pagination a"
+      },
+      "notes": "نمونه تأییدشده: /Blog/Post/754 با عنوان «آگهی مناقصه عمومی تأمین حامل‌های حمل‌ونقل محصولات دارویی»."
+    },
+    {
+      "id": "pharma-sinadarou",
+      "industry": "pharma",
+      "company": "سینادارو",
+      "url": "https://sinadarou.com/",
+      "type": "tender_list",
+      "method": "browser",
+      "access": "public",
+      "probe_status": 200,
+      "verified": false,
+      "selectors": {
+        "list_container": null,
+        "item": null,
+        "title": {
+          "selector": "main h1, main h2, main h3, article a, table a",
+          "attr": "text",
+          "fallback": true
+        },
+        "link": "a[href*='%D9%85%D9%86%D8%A7%D9%82%D8%B5'], a[href*='tender']",
+        "date": null,
+        "pdf": null,
+        "pagination": null
+      },
+      "notes": "پاسخ 200 فقط یک صفحه واسط (wg-js) بود. از مرورگر واقعی استفاده کنید."
+    },
+    {
+      "id": "pharma-dppharma",
+      "industry": "pharma",
+      "company": "توزیع داروپخش",
+      "url": "https://www.dppharma.com/tenders/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.news_list",
+        "item": "div.news-section_slider_item",
+        "title": {
+          "selector": ".news-section_slider_item_title a",
+          "attr": "text"
+        },
+        "link": "a[href*='/tenders/detail/']",
+        "date": ".news-date-link",
+        "pdf": "a[href$='.pdf']",
+        "pagination": "ul.pagination a[href*='page=']"
+      },
+      "notes": "عنوان، تاریخ و لینک جزئیات (tenders/detail/tender-XXXX/) در HTML موجود است. آگهی حمل مشخص دیده نشد."
+    },
+    {
+      "id": "pharma-dppcco",
+      "industry": "pharma",
+      "company": "شیمی دارویی داروپخش",
+      "url": "https://dppcco.com/auctions-and-tenders/",
+      "type": "tender_list",
+      "method": "html",
+      "access": "public",
+      "probe_status": 200,
+      "verified": true,
+      "selectors": {
+        "list_container": "div.elementor-posts-container",
+        "item": "article.elementor-post",
+        "title": {
+          "selector": ".elementor-post__title a",
+          "attr": "text"
+        },
+        "link": "a.elementor-post__thumbnail__link, .elementor-post__title a",
+        "date": ".elementor-post__date",
+        "pdf": "a[href$='.pdf']",
+        "pagination": "a.page-numbers"
+      },
+      "notes": "ساختار المنتور؛ ۳۸ آیتم در صفحه اول. تاریخ در اسلاگ لینک (/2026/12/08/) هم هست."
+    }
+  ]
+}

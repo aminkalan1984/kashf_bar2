@@ -53,6 +53,7 @@ import {
   jarvisInfo,
   secondOpinion,
 } from "../server/assistant";
+import { agentChat, agentInfo, agentSearch } from "../server/agent";
 import {
   classifyAll,
   detectAnomaly,
@@ -89,7 +90,7 @@ const command = z.discriminatedUnion("action", [
     id: z
       .string()
       .regex(
-        /^(?:tg:[a-z0-9_]{5,32}|(?:bale|eitaa|rubika):[A-Za-z0-9_]{3,32}|web:(?:tavily|firecrawl)|mehr|times)$/,
+        /^(?:tg:[a-z0-9_]{5,32}|(?:bale|eitaa|rubika):[A-Za-z0-9_]{3,32}|web:(?:tavily|firecrawl)|tender:[a-z0-9-]+|mehr|times)$/,
       ),
     enabled: z.boolean(),
     permission: z.boolean().optional(),
@@ -149,6 +150,27 @@ const command = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("ai-query"),
     question: z.string().trim().min(1).max(300),
+  }),
+  z.object({ action: z.literal("agent-info") }),
+  z.object({
+    action: z.literal("agent-chat"),
+    message: z.string().trim().min(1).max(2000),
+    history: z
+      .array(
+        z.object({
+          role: z.enum(["user", "assistant"]),
+          content: z.string().trim().min(1).max(4000),
+        }),
+      )
+      .max(12)
+      .optional(),
+  }),
+  z.object({
+    action: z.literal("agent-search"),
+    query: z.string().trim().min(2).max(300),
+    deep: z.boolean().optional(),
+    ingest: z.boolean().optional(),
+    permission: z.boolean().optional(),
   }),
   z.object({ action: z.literal("discover-channels") }),
   z.object({
@@ -799,6 +821,26 @@ async function perform(body: z.infer<typeof command>) {
       return jarvisInfo();
     case "jarvis-check":
       return checkJarvis();
+    case "agent-info":
+      return agentInfo();
+    case "agent-chat":
+      try {
+        return await agentChat(body.message, body.history ?? []);
+      } catch (error) {
+        throw new InputError(jarvisErrorMessage(error));
+      }
+    case "agent-search":
+      if (body.ingest && !body.permission)
+        throw new InputError("مجوز افزودن نتایج جستجو به داشبورد لازم است.");
+      try {
+        return await agentSearch({
+          query: body.query,
+          deep: body.deep,
+          ingest: body.ingest === true && body.permission === true,
+        });
+      } catch (error) {
+        throw new InputError(jarvisErrorMessage(error));
+      }
     case "ai-digest": {
       const sourceFilter = body.source;
       const rows = await db

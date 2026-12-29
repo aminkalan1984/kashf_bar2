@@ -30,6 +30,7 @@ import { Board, download, matchSearch, Signals } from "./Board";
 import { Sources } from "./Sources";
 import { Details, InputForm, Modal, request } from "./Dialogs";
 import { Insights } from "./Insights";
+import { AgentWidget } from "./AgentWidget";
 function Report() {
   return (
     <div className="stack report">
@@ -277,6 +278,12 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
   function open(item: Freight) {
     setSelected(item.id);
     show("details");
+  }
+  function openFromAgent(id: string) {
+    const item = rows.find((row) => row.id === id) || real.find((row) => row.id === id);
+    if (!item) return;
+    if (sample) setMode("real");
+    open(item);
   }
   async function run(task: () => Promise<void>) {
     if (busy) return;
@@ -889,6 +896,12 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
           {notice}
         </div>
       )}
+      <AgentWidget
+        openItem={openFromAgent}
+        onDataChanged={() => {
+          refresh().catch(() => {});
+        }}
+      />
     </>
   );
 }

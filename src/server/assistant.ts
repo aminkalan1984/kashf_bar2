@@ -410,7 +410,8 @@ async function runAttempts<T>(
   throw lastError;
 }
 
-async function askAny(input: string, instructions: string) {
+/** Send a free-form prompt through the provider chain and return its text. */
+export async function askAny(input: string, instructions: string) {
   return runAttempts(input, instructions, (raw) => raw);
 }
 

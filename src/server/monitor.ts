@@ -48,6 +48,14 @@ import {
   type WebProvider,
   type WebSearchResult,
 } from "./webintel";
+import {
+  tenderCatalog,
+  extractTenderItems,
+  isFreightTender,
+  fetchTenderPage,
+  buildTenderEntries,
+  type TenderItem,
+} from "./tenders";
 
 const feeds: Record<string, string> = {
   mehr: "https://www.mehrnews.com/rss/tp/25",
@@ -148,6 +156,40 @@ async function setup() {
         note: row.note,
       })
       .where(eq(sources.id, row.id));
+  }
+  const tenderRows = tenderCatalog
+    .map((row) => ({
+      id: `tender:${row.id}`,
+      name: row.company,
+      enabled:
+        row.verified && row.method === "html" && row.access === "public",
+      due: 0,
+      section: "مناقصه تولیدکنندگان",
+      category: row.industry,
+      language: "فارسی",
+      declaredType: "مناقصه تولیدکننده",
+      note: row.notes,
+    }))
+    .filter((row) => !have.has(row.id));
+  for (let start = 0; start < tenderRows.length; start += 60) {
+    await db
+      .insert(sources)
+      .values(tenderRows.slice(start, start + 60))
+      .onConflictDoNothing();
+  }
+  for (const row of tenderCatalog) {
+    const id = `tender:${row.id}`;
+    if (!have.has(id)) continue;
+    await db
+      .update(sources)
+      .set({
+        name: row.company,
+        section: "مناقصه تولیدکنندگان",
+        category: row.industry,
+        declaredType: "مناقصه تولیدکننده",
+        note: row.notes,
+      })
+      .where(eq(sources.id, id));
   }
   const isPersian = (channel: { language: string }) =>
     channel.language.includes("فارسی");
@@ -1170,6 +1212,44 @@ async function collectWeb(source: Source, provider: WebProvider) {
   return { count, seen: results.length };
 }
 
+async function collectTender(source: Source) {
+  const configSource = tenderCatalog.find(
+    (item) => `tender:${item.id}` === source.id,
+  );
+  if (!configSource) throw new InputError("منبع مناقصه ناشناخته است.");
+  const urls = [configSource.url, ...configSource.urlsExtra];
+  let allItems: TenderItem[] = [];
+  for (const url of urls) {
+    try {
+      const html = await fetchTenderPage(url);
+      const extracted = extractTenderItems(html, configSource, url);
+      allItems = allItems.concat(extracted);
+      if (extracted.length) break;
+    } catch {
+      // Try the next URL.
+    }
+  }
+  const filtered = allItems.filter(isFreightTender);
+  const chosen = filtered.length ? filtered : allItems;
+  const entries = buildTenderEntries(
+    source.id,
+    chosen,
+    configSource.url,
+  );
+  const count = await ingest(entries);
+  const now = Date.now();
+  await db
+    .update(sources)
+    .set({
+      checked: now,
+      error: chosen.length ? "" : "آیتمی استخراج نشد.",
+      count: chosen.length,
+      due: now + 12 * 60 * 60 * 1000,
+    })
+    .where(eq(sources.id, source.id));
+  return { count, seen: chosen.length };
+}
+
 async function collect(source: Source, options: CollectOptions = {}) {
   if (telegramChannel.test(source.id)) return collectTelegram(source, options);
   const platform = channelPlatform(source.id);
@@ -1178,6 +1258,7 @@ async function collect(source: Source, options: CollectOptions = {}) {
   if (platform === "rubika") return collectRubika(source);
   if (source.id === "web:tavily") return collectWeb(source, "tavily");
   if (source.id === "web:firecrawl") return collectWeb(source, "firecrawl");
+  if (source.id.startsWith("tender:")) return collectTender(source);
   const url = feeds[source.id];
   if (!url) throw new InputError("منبع ناشناخته است.");
   const response = await fetch(url, {
