@@ -164,8 +164,8 @@ function cleanText(raw: string) {
 
 export function parseDate(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) {
-    if (value > 1e12) return value;
-    if (value > 1e9) return value * 1000;
+    if (value > 1e12) return Math.trunc(value);
+    if (value > 1e9) return Math.trunc(value * 1000);
     return null;
   }
   if (typeof value !== "string" || !value.trim()) return null;

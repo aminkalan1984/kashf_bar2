@@ -78,6 +78,21 @@ describe("source adapters", () => {
     expect(entries[0]).toMatchObject({ url, text });
   });
 
+  it("converts sub-millisecond feed timestamps to integer milliseconds", () => {
+    const rows = [now / 1000 + 0.12345, now + 123.45].map((published, id) => ({
+      id,
+      text,
+      url,
+      published,
+    }));
+    const entries = parseConnector(feed("json"), JSON.stringify(rows), now);
+    expect(entries.map((entry) => entry.published)).toEqual([
+      now + 123,
+      now + 123,
+    ]);
+    expect(entries[0].id).not.toBe(entries[1].id);
+  });
+
   it("uses stable partner ids and processes cancellations", () => {
     const load = {
       id: "load1",
