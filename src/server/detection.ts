@@ -557,7 +557,10 @@ export function consolidate(
       info.status === "signal" || info.status === "other"
         ? info.status
         : "load";
-    const key = `${category}:${info.fingerprint}`;
+    // Partner boards can offer several identical shipments with independent cancellations.
+    const key = row.source.startsWith("feed:")
+      ? `listing:${row.id}`
+      : `${category}:${info.fingerprint}`;
     const previous = groups.get(key);
     const duplicate =
       previous &&

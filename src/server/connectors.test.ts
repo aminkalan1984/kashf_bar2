@@ -249,6 +249,20 @@ describe("opportunity qualification", () => {
     ).toBe(true);
   });
 
+  it("limits a partner cancellation to its own listing", () => {
+    const open = { ...record, source: "feed:loads" };
+    const closed = {
+      ...open,
+      id: "b",
+      published: now + 1,
+      analysis: { ...open.analysis, status: "closed" as const },
+    };
+    expect(consolidate([open, closed], [], now + 1)).toMatchObject([
+      { id: "b", status: "closed" },
+      { id: "a", status: "active" },
+    ]);
+  });
+
   it("prefers a dated copy, respects closure and expires stale loads", () => {
     const first = {
       ...record,
