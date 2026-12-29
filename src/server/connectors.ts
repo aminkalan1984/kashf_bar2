@@ -192,7 +192,7 @@ function parseJson(body: string, kind: Connector["kind"]): Post[] {
     throw new ConnectorError("ساختار پاسخ منبع قابل خواندن نیست.");
   return rows.slice(0, 100).map((value) => {
     const row = object(value);
-    const id = str(row.id);
+    const id = Number.isSafeInteger(row.id) ? String(row.id) : str(row.id);
     if (kind === "mastodon")
       return {
         id,
@@ -274,7 +274,10 @@ export function parseConnector(
     if (!post.url || !isFreightRelevant(text)) continue;
     let url: string;
     try {
-      url = normalizeUrl(new URL(post.url, source.url).href);
+      const resolved = new URL(post.url, source.url);
+      url = normalizeUrl(resolved.href);
+      // Board links can address distinct listings on the same page.
+      if (url && source.kind === "html") url += resolved.hash;
     } catch {
       continue;
     }

@@ -46,6 +46,18 @@ describe("source adapters", () => {
     expect(entries[0]).toMatchObject({ url, text });
   });
 
+  it("keeps links to different listings on the same board distinct", () => {
+    const html = ["a", "b"]
+      .map(
+        (anchor) =>
+          `<article><a href="#${anchor}"></a><time datetime="${date}"></time><div class="post">${text}</div></article>`,
+      )
+      .join("");
+    const entries = parseConnector(feed("html"), html, now);
+    expect(entries.map((entry) => entry.url)).toEqual([url + "#a", url + "#b"]);
+    expect(entries[0].id).not.toBe(entries[1].id);
+  });
+
   it("filters unrelated, stale, future, undated and unsafe JSON Feed items", () => {
     const item = { content_text: text, url, date_published: date };
     const entries = parseConnector(
