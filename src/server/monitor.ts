@@ -1,4 +1,15 @@
-import { and, asc, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  like,
+  lte,
+  notLike,
+  or,
+  sql,
+} from "drizzle-orm";
 import { load } from "cheerio";
 import { db } from "../../db/index";
 import {
@@ -1371,15 +1382,39 @@ export async function synchronize(id?: string, scheduled = false) {
   const due = scheduled
     ? lte(sources.due, now)
     : or(lte(sources.checked, now - 60000), eq(sources.due, 0));
+  // Bale exposes only ten posts with no older-page cursor. Reserve enough
+  // capacity for the 46 catalog channels across three five-minute ticks.
+  const separateBale = scheduled && !id;
   const list = await db
     .select()
     .from(sources)
     .where(
-      and(eq(sources.enabled, true), id ? eq(sources.id, id) : undefined, due),
+      and(
+        eq(sources.enabled, true),
+        id ? eq(sources.id, id) : undefined,
+        separateBale ? notLike(sources.id, "bale:%") : undefined,
+        due,
+      ),
     )
     .orderBy(asc(sources.due))
     .limit(5);
-  return runCollect(list);
+  if (!separateBale) return runCollect(list);
+  const bale = await db
+    .select()
+    .from(sources)
+    .where(and(eq(sources.enabled, true), like(sources.id, "bale:%"), due))
+    .orderBy(asc(sources.due), asc(sources.id))
+    .limit(16);
+  const batches = [runCollect(list)];
+  for (let start = 0; start < bale.length; start += 4)
+    batches.push(runCollect(bale.slice(start, start + 4)));
+  const totals = { checked: 0, errors: 0, count: 0 };
+  for (const result of await Promise.all(batches)) {
+    totals.checked += result.checked;
+    totals.errors += result.errors;
+    totals.count += result.count;
+  }
+  return totals;
 }
 
 type StartupSyncResult = {

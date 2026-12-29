@@ -34,7 +34,7 @@ export const sources = pgTable("sources", {
   subscribers: integer(),
   hiMark: millis("hi_mark"),
   loMark: millis("lo_mark"),
-  updateGap: jsonb("update_gap").$type<{before: number; top: number}>(),
+  updateGap: jsonb("update_gap").$type<{ before: number; top: number }>(),
   backfillDone: boolean("backfill_done").notNull().default(false),
   posts: integer().notNull().default(0),
   demand: integer().notNull().default(0),

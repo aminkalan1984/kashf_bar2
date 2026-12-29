@@ -83,7 +83,9 @@ function toAbsolute(raw: string, base: string) {
   if (!value) return "";
   try {
     const url = new URL(value, base);
-    return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url.href : "";
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password
+      ? url.href
+      : "";
   } catch {
     return "";
   }
