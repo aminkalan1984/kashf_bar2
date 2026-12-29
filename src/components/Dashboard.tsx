@@ -1,3 +1,4 @@
+import type { Candidate } from "../server/discovery";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
@@ -127,16 +128,7 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
     items: [],
     sources: [],
   });
-  const [mode, setMode] = useState<"auto" | "real" | "preview">("auto");
-
-  function mergeItems(previous: Freight[], incoming: Freight[]) {
-    const map = new Map<string, Freight>();
-    for (const item of previous) map.set(item.id, item);
-    for (const item of incoming) map.set(item.id, item);
-    return [...map.values()].sort(
-      (first, second) => second.published - first.published,
-    );
-  }
+  const [mode, setMode] = useState<"real" | "preview">("real");
   const [changes, setChanges] = useState<Record<string, Partial<Freight>>>({});
   const [page, setPage] = useState<Page>("home");
   const [popup, setPopup] = useState<Popup>(null);
@@ -150,9 +142,9 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState("");
   const [ready, setReady] = useState(false);
-  const [discoveredCandidates, setDiscoveredCandidates] = useState<
-    { username: string; mentions: number }[]
-  >([]);
+  const [discoveredCandidates, setDiscoveredCandidates] = useState<Candidate[]>(
+    [],
+  );
   const sequence = useRef(0);
   const { now, sources } = snapshot;
   const real = useMemo(
@@ -162,10 +154,7 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
         .sort((first, second) => second.published - first.published),
     [snapshot],
   );
-  const sample =
-    (mode === "preview" || (mode === "auto" && !real.length)) &&
-    page !== "sources" &&
-    page !== "market";
+  const sample = mode === "preview" && page !== "sources" && page !== "market";
   const demo = useMemo(
     () =>
       preview(initialTime).map((item) =>
@@ -180,7 +169,7 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
   const failed = sources.filter((source) => source.enabled && source.error);
   const visible = rows.filter((item) =>
     page === "home"
-      ? item.status !== "signal"
+      ? item.status === "active"
       : (page !== "saved" || item.saved) &&
         matches(item, filter, clock) &&
         (!scope || scope === item.scope) &&
@@ -206,17 +195,7 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
     )
       throw new Error("ساختار اطلاعات نامعتبر است.");
     if (version === sequence.current && !signal?.aborted) {
-      setSnapshot((previous) => {
-        const merged = mergeItems(previous.items, data.items);
-        const next: Snapshot = { ...data, items: merged };
-        try {
-          window.localStorage.setItem(
-            "kashf.snapshot.v1",
-            JSON.stringify(next),
-          );
-        } catch {}
-        return next;
-      });
+      setSnapshot(data);
       setReady(true);
       setFailure("");
     }
@@ -224,22 +203,6 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
   }
   useEffect(() => {
     const controller = new AbortController();
-    try {
-      const cached = window.localStorage.getItem("kashf.snapshot.v1");
-      if (cached) {
-        const parsed = JSON.parse(cached) as Snapshot;
-        if (
-          Array.isArray(parsed.items) &&
-          Array.isArray(parsed.sources) &&
-          Number.isFinite(parsed.now)
-        ) {
-          setSnapshot(parsed);
-          setReady(true);
-        }
-      }
-      const savedMode = window.localStorage.getItem("kashf.mode.v1");
-      if (savedMode === "real" || savedMode === "preview") setMode(savedMode);
-    } catch {}
     const tick = () =>
       refresh(controller.signal).catch((error) => {
         if (!controller.signal.aborted) setFailure(error.message);
@@ -258,16 +221,14 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
     const timer = setTimeout(() => setNotice(""), 5500);
     return () => clearTimeout(timer);
   }, [notice]);
-  useEffect(() => {
-    try {
-      window.localStorage.setItem("kashf.mode.v1", mode);
-    } catch {}
-  }, [mode]);
   function show(next: Popup) {
     setError("");
     setPopup(next);
   }
-  function navigate(next: Page, value: Filter = "all") {
+  function navigate(
+    next: Page,
+    value: Filter = next === "list" ? "active" : "all",
+  ) {
     setFilter(value);
     setScope("");
     setSearch("");
@@ -280,7 +241,8 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
     show("details");
   }
   function openFromAgent(id: string) {
-    const item = rows.find((row) => row.id === id) || real.find((row) => row.id === id);
+    const item =
+      rows.find((row) => row.id === id) || real.find((row) => row.id === id);
     if (!item) return;
     if (sample) setMode("real");
     open(item);
@@ -301,7 +263,7 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
   function discover() {
     run(async () => {
       const result = await request<{
-        candidates: { username: string; mentions: number }[];
+        candidates: Candidate[];
       }>({
         action: "discover-channels",
       });
@@ -314,9 +276,9 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
       );
     });
   }
-  function addDiscovered(username: string) {
+  function addDiscovered({ id, username }: Candidate) {
     const source = {
-      id: "tg:" + username,
+      id,
       name: "@" + username,
       checked: null,
       enabled: false,
@@ -678,7 +640,7 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
         )}
         {snapshot.truncated && !sample && (
           <div className="warning">
-            نمایش محدود به ۳۰۰۰ پیام با اولویت نشان‌شده‌ها و پیام‌های اخیر است.
+            نمایش محدود به ۳۰۰۰ پیام با اولویت نشان‌شده‌ها و فرصت‌های جاری است.
           </div>
         )}
         {!sample && ready && !real.length && page === "home" && (
@@ -729,7 +691,7 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
             compact={page === "home"}
             open={open}
             save={save}
-            all={() => toList("all")}
+            all={() => toList("active")}
             filter={filter}
             change={setFilter}
             search={search}
@@ -871,7 +833,7 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
                   );
                   const data = await refresh();
                   setMode("real");
-                  navigate("list");
+                  navigate("list", "all");
                   const item = data.items.find(
                     (entry) => entry.id === result.id,
                   );

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { catalog } from "./channels";
 import { messengerCatalog } from "./messenger-channels";
-import { channelId, runStartupSync } from "./monitor";
+import { channelId, ingest, runStartupSync } from "./monitor";
 import { resetRubikaState } from "./rubika";
 
 const NOW = Date.parse("2026-12-20T10:00:00Z");
@@ -9,6 +9,7 @@ const POST_AT = "2026-12-20T09:00:00+00:00";
 
 const mock = vi.hoisted(() => ({
   sources: [] as Record<string, unknown>[],
+  messages: [] as Record<string, unknown>[],
   updates: [] as { table: string; values: Record<string, unknown> }[],
   inserts: [] as { table: string; values: unknown }[],
   telegramStats: {
@@ -45,6 +46,7 @@ vi.mock("../../db/index", async () => {
           const read = async () => {
             const name = nameOf(table);
             if (name === "sources") return mock.sources;
+            if (name === "messages") return mock.messages;
             if (name === "telegram_posts") return [mock.telegramStats];
             if (name === "channel_posts") return [mock.channelStats];
             return [];
@@ -77,7 +79,12 @@ vi.mock("../../db/index", async () => {
       };
     },
   };
-  return { db };
+  return {
+    db: {
+      ...db,
+      transaction: (work: (tx: typeof db) => Promise<void>) => work(db),
+    },
+  };
 });
 
 const realFetch = globalThis.fetch;
@@ -195,6 +202,7 @@ describe("startup automatic monitoring", () => {
     delete process.env.RUBIKA_ACCOUNT_SESSION;
     resetRubikaState();
     mock.sources = [];
+    mock.messages = [];
     mock.updates = [];
     mock.inserts = [];
     mock.telegramStats = { posts: 1, demand: 0, lastPost: NOW, spam: 0 };
@@ -206,6 +214,40 @@ describe("startup automatic monitoring", () => {
     delete process.env.RUBIKA_BOT_TOKEN;
     resetRubikaState();
     vi.useRealTimers();
+  });
+
+  it("withdraws a post edited into spam without importing new spam", async () => {
+    mock.sources = [sourceRow({ id: "tg:testbar", hiMark: 105, loMark: 1 })];
+    const original = "بار ۲۵ تن میلگرد از اصفهان به بندرعباس";
+    const html = telegramHtml(105, 100).replace(
+      original,
+      "تبلیغات رایگان !!!!!!!",
+    );
+    globalThis.fetch = async () => new Response(html);
+    expect((await runStartupSync()).count).toBe(0);
+    mock.messages = [{ id: "tg:testbar:105", text: original, published: NOW }];
+    expect((await runStartupSync()).count).toBe(1);
+    expect(
+      mock.updates.find((row) => row.table === "messages")?.values,
+    ).toMatchObject({ analysis: { status: "other" }, verdict: null });
+  });
+
+  it("keeps operator decisions when a page gains a publication date", async () => {
+    const entry = {
+      id: "web:test",
+      source: "web:tavily",
+      url: "https://example.org/load",
+      text: "اعلام بار از تهران به تبریز",
+      published: NOW - 1000,
+      publicationEstimated: false,
+    };
+    mock.messages = [{ ...entry, published: NOW, estimated: true }];
+    expect(await ingest([entry])).toBe(1);
+    const update = mock.updates[0].values;
+    expect(update.published).toBe(entry.published);
+    for (const key of ["verdict", "reviewed", "note"])
+      expect(update).not.toHaveProperty(key);
+    expect(mock.inserts).toHaveLength(0);
   });
 
   it("runs latestOnly so startup reads only the newest page of each channel", async () => {
@@ -386,5 +428,51 @@ describe("startup automatic monitoring", () => {
           update.values.hiMark === NOW - 3600000,
       ),
     ).toBe(true);
+  });
+});
+
+describe("resumable channel updates", () => {
+  it("finishes a gap before advancing beyond posts that arrived during the walk", async () => {
+    const { resumeUpdates } = await import("./monitor");
+    const source = {
+      id: "tg:testbar",
+      name: "test",
+      enabled: true,
+      count: 0,
+      checked: null,
+      error: "",
+    };
+    const older = vi
+      .fn()
+      .mockResolvedValueOnce({ before: 130, ids: [140, 130] })
+      .mockResolvedValueOnce({ before: 99, ids: [120, 100, 99] });
+    const first = await resumeUpdates(
+      source,
+      100,
+      [170, 150],
+      150,
+      true,
+      older,
+    );
+    expect(first).toEqual({ hi: 100, updateGap: { before: 150, top: 170 } });
+    const second = await resumeUpdates(
+      { ...source, ...first },
+      100,
+      [210, 180],
+      180,
+      false,
+      older,
+    );
+    expect(second.updateGap?.before).toBe(130);
+    const third = await resumeUpdates(
+      { ...source, ...second },
+      100,
+      [220, 200],
+      200,
+      false,
+      older,
+    );
+    expect(third).toEqual({ hi: 170, updateGap: null });
+    expect(older.mock.calls).toEqual([[150], [130]]);
   });
 });

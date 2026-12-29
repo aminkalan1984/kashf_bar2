@@ -68,6 +68,8 @@ export type EngineAnalysis = {
   engineScore: number;
 };
 export type Analysis = {
+  publicationEstimated?: boolean;
+  rulesVersion?: number;
   origin: string;
   destination: string;
   scope: "domestic" | "international" | "unknown";
@@ -113,6 +115,7 @@ export type Source = {
   subscribers?: number | null;
   hiMark?: number | null;
   loMark?: number | null;
+  updateGap?: { before: number; top: number } | null;
   backfillDone?: boolean;
   posts?: number;
   demand?: number;

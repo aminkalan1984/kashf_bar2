@@ -82,7 +82,10 @@ function toAbsolute(raw: string, base: string) {
   const value = raw.trim();
   if (!value) return "";
   try {
-    return new URL(value, base).toString();
+    const url = new URL(value, base);
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password
+      ? url.href
+      : "";
   } catch {
     return "";
   }
@@ -251,12 +254,13 @@ export function buildTenderEntries(
 ) {
   const now = Date.now();
   return items
-    .filter((item) => item.title.trim())
-    .map((item, index) => ({
-      id: `${sourceId}:${simpleHash(item.url || `${item.title}-${index}`)}`,
+    .filter((item) => item.title.trim() && isFreightTender(item))
+    .map((item) => ({
+      id: `${sourceId}:${simpleHash((item.url || fallbackUrl) + "|" + item.title)}`,
       source: sourceId,
       url: item.url || fallbackUrl,
-      published: item.published && item.published <= now + 60000 ? item.published : now,
+      published: item.published ?? now,
+      publicationEstimated: item.published == null,
       text: item.text.slice(0, 1500),
     }));
 }

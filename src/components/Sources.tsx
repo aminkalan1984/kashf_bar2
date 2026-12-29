@@ -1,3 +1,4 @@
+import type { Candidate } from "../server/discovery";
 import { useEffect, useState } from "react";
 import {
   ExternalLink,
@@ -68,8 +69,8 @@ type Props = {
   sync: (id: string) => void;
   signals: () => void;
   discover?: () => void;
-  discovered?: { username: string; mentions: number }[];
-  addDiscovered?: (username: string) => void;
+  discovered?: Candidate[];
+  addDiscovered?: (candidate: Candidate) => void;
 };
 export function Sources({
   list,
@@ -99,9 +100,8 @@ export function Sources({
     "tg",
   );
   const [invalid, setInvalid] = useState(false);
-  const [columns, setColumns] = useState<SourceColumnKey[]>(
-    sourceColumnDefaults,
-  );
+  const [columns, setColumns] =
+    useState<SourceColumnKey[]>(sourceColumnDefaults);
   useEffect(() => {
     setColumns(
       loadColumns(
@@ -238,9 +238,7 @@ export function Sources({
       ? source.id.slice(source.id.indexOf(":") + 1)
       : "";
     const archive =
-      messenger &&
-      platformId !== "rubika" &&
-      (source.posts || 0) > 0
+      messenger && platformId !== "rubika" && (source.posts || 0) > 0
         ? source.backfillDone
           ? "آرشیو کامل"
           : "آرشیو ادامه دارد"
@@ -312,7 +310,7 @@ export function Sources({
           ? "جستجوی وب"
           : messenger
             ? platformNames[platformId]
-            : "خوراک خبری";
+            : source.declaredType || "خوراک خبری";
       case "postsDemand":
         return messenger
           ? source.posts
@@ -360,7 +358,7 @@ export function Sources({
           ? platformNames[platformId]
           : source.id.startsWith("web:")
             ? "وب"
-            : "خوراک";
+            : source.category || "خوراک";
       case "section":
         return source.section || "—";
       case "category":
@@ -410,10 +408,10 @@ export function Sources({
           <div>
             <h2>پایش کانال‌های عمومی تلگرام، بله، ایتا و روبیکا</h2>
             <p>
-            فقط کانال‌های مجاز را فعال کنید. خواندن از صفحهٔ عمومی وب و بدون API
-            یا توکن انجام می‌شود. برای بله آخرین ۱۰ پیام، برای ایتا صفحات قبلی
-            به‌تدریج تا ۳۱ روز خوانده می‌شوند.             در روبیکا فقط مشخصات کانال از
-            صفحهٔ عمومی در دسترس است و پست‌ها بدون ورود خوانده نمی‌شوند.
+              فقط کانال‌های مجاز را فعال کنید. خواندن از صفحهٔ عمومی وب و بدون
+              API یا توکن انجام می‌شود. برای بله آخرین ۱۰ پیام، برای ایتا صفحات
+              قبلی به‌تدریج تا ۳۱ روز خوانده می‌شوند. در روبیکا فقط مشخصات کانال
+              از صفحهٔ عمومی در دسترس است و پست‌ها بدون ورود خوانده نمی‌شوند.
             </p>
           </div>
         </div>
@@ -507,6 +505,7 @@ export function Sources({
             <table>
               <thead>
                 <tr>
+                  <th>پیام‌رسان</th>
                   <th>شناسه</th>
                   <th>تعداد اشاره</th>
                   <th>افزودن</th>
@@ -516,12 +515,11 @@ export function Sources({
                 {discovered
                   .filter(
                     (candidate) =>
-                      !list.some(
-                        (source) => source.id === "tg:" + candidate.username,
-                      ),
+                      !list.some((source) => source.id === candidate.id),
                   )
                   .map((candidate) => (
-                    <tr key={candidate.username}>
+                    <tr key={candidate.id}>
+                      <td>{platformNames[candidate.platform]}</td>
                       <td dir="ltr">@{candidate.username}</td>
                       <td>{fa(candidate.mentions)}</td>
                       <td>
@@ -529,7 +527,7 @@ export function Sources({
                           className="primary"
                           disabled={busy}
                           onClick={() =>
-                            addDiscovered && addDiscovered(candidate.username)
+                            addDiscovered && addDiscovered(candidate)
                           }
                         >
                           <Plus />
@@ -542,8 +540,7 @@ export function Sources({
             </table>
           </div>
           {discovered.filter(
-            (candidate) =>
-              !list.some((source) => source.id === "tg:" + candidate.username),
+            (candidate) => !list.some((source) => source.id === candidate.id),
           ).length === 0 && (
             <div className="empty">همهٔ کانال‌های کشف‌شده اضافه شده‌اند.</div>
           )}

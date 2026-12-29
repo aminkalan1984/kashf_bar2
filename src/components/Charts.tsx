@@ -71,7 +71,9 @@ export function matches(row: Freight, filter: Filter, now: number) {
   if (filter === "all") return true;
   if (filter === "new")
     return (
-      row.published > now - day && !["other", "signal"].includes(row.status)
+      row.published > now - day &&
+      row.status === "active" &&
+      !row.publicationEstimated
     );
   if (filter === "international")
     return row.scope === "international" && row.status === "active";
@@ -89,7 +91,7 @@ export function Metrics({
 }) {
   const metrics = [
     ["active", "تقاضاهای فعال", PackageCheck, "teal"],
-    ["new", "تقاضای جدید (۲۴ ساعت)", Truck, "blue"],
+    ["new", "فعال جدید (۲۴ ساعت)", Truck, "blue"],
     ["international", "بارهای بین‌المللی فعال", Globe2, "violet"],
     ["review", "نیازمند بررسی", CircleDashed, "orange"],
   ] as const;
@@ -150,7 +152,11 @@ export function Trend({ rows, now }: { rows: Freight[]; now: number }) {
     international: 0,
   }));
   for (const item of rows) {
-    if (item.scope === "unknown" || ["other", "signal"].includes(item.status))
+    if (
+      item.scope === "unknown" ||
+      item.publicationEstimated ||
+      ["other", "signal"].includes(item.status)
+    )
       continue;
     const index = length - 1 - Math.floor((now - item.published) / duration);
     if (buckets[index]) buckets[index][item.scope]++;
