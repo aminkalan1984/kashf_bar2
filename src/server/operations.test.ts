@@ -70,7 +70,14 @@ it("gates forecasts on pilot approval and two observed weeks", () => {
   expect(planning([item], filters, now)?.forecast.nextWeek).toBeNull();
   expect(
     planning(
-      [2, 9].map((days) => ({ ...item, published: now - days * day })),
+      [2, 9].map((days) => ({
+        ...item,
+        analysis: { ...item.analysis, status: "review" as const },
+        verdict: "active" as const,
+        status: "expired" as const,
+        confirmed: false,
+        published: now - days * day,
+      })),
       filters,
       now,
     )?.forecast.nextWeek,

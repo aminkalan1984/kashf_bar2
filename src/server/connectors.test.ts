@@ -270,6 +270,13 @@ describe("opportunity qualification", () => {
           `<item><guid>${i}</guid><title>${title}</title><link>${url}</link><pubDate>${new Date(now + i * 1000).toISOString()}</pubDate></item>`,
       )
       .join("")}</channel></rss>`;
+    const notices = parseConnector(
+      rss,
+      body.replace(listing + " لغو شد", "لغو شد " + listing),
+      now,
+    );
+    expect(notices).toHaveLength(2);
+    expect(notices[1].updateOnly).toBeFalsy();
     const rows = parseConnector(rss, body, now).map((entry) => ({
       ...record,
       ...entry,
