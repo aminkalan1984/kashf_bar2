@@ -50,10 +50,13 @@ export function useWatch(rows: Freight[], now: number) {
       start <= end ? hour >= start && hour < end : hour >= start || hour < end;
     if (!muted)
       for (const item of rows) {
-        if (item.status === seen[item.id]) continue;
+        const wasActive =
+          seen[item.id] === "active" ||
+          item.evidence?.some((copy) => seen[copy.id] === "active");
+        if (item.status === "active" && seen[item.id] === "active") continue;
         if (
           (item.status === "active" && matchesLoad(item, watch.filters, now)) ||
-          (item.status === "closed" && seen[item.id] === "active")
+          (item.status === "closed" && wasActive)
         )
           alerts.push(item);
       }
@@ -61,7 +64,11 @@ export function useWatch(rows: Freight[], now: number) {
   function markRead() {
     if (!watch) return;
     const seen = { ...watch.seen };
-    for (const item of alerts) seen[item.id] = item.status;
+    for (const item of alerts) {
+      seen[item.id] = item.status;
+      if (item.status === "closed")
+        for (const copy of item.evidence ?? []) seen[copy.id] = "closed";
+    }
     save({ ...watch, seen });
   }
   return { watch, save, alerts, markRead };
