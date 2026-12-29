@@ -97,11 +97,13 @@ export function FleetSearch({
   save,
   open,
   approved,
+  refreshed,
 }: {
   watch: Watch | null;
   save: (value: Watch | null) => void;
   open: (row: Freight) => void;
   approved: boolean;
+  refreshed: number;
 }) {
   const [result, setResult] = useState<Result>();
   const [busy, setBusy] = useState(false);
@@ -109,7 +111,7 @@ export function FleetSearch({
   const [offset, setOffset] = useState(0);
   const form = useRef<HTMLFormElement>(null);
   const defaults = watch?.filters;
-  async function search(event: FormEvent, action: string, start = 0) {
+  function search(event: FormEvent, action: string, start = 0) {
     event.preventDefault();
     const data = new FormData(form.current!);
     const values = Object.fromEntries(data);
@@ -138,21 +140,32 @@ export function FleetSearch({
       });
       return;
     }
-    setBusy(true);
-    try {
-      const response = await request<Result>({
-        action: "search",
-        criteria: filters,
-        offset: start,
-      });
-      setOffset(start);
-      setResult(response);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    setOffset(start);
+    setQuery(filters);
   }
+  const [query, setQuery] = useState<Watch["filters"]>();
+  useEffect(() => {
+    if (!query) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setBusy(true);
+    setError("");
+    request<Result>({ action: "search", criteria: query, offset }, signal)
+      .then((response) => {
+        if (signal.aborted) return;
+        if (!response.items.length && offset) setOffset(0);
+        else setResult(response);
+      })
+      .catch((error: Error) => {
+        if (signal.aborted) return;
+        setResult(undefined);
+        setError(error.message);
+      })
+      .finally(() => {
+        if (!signal.aborted) setBusy(false);
+      });
+    return () => controller.abort();
+  }, [query, offset, refreshed]);
   return (
     <details className="panel ops">
       <summary>
@@ -162,7 +175,11 @@ export function FleetSearch({
         ref={form}
         className="stack"
         key={JSON.stringify(defaults)}
-        onChange={() => setResult(undefined)}
+        onChange={() => {
+          setQuery(undefined);
+          setResult(undefined);
+          setBusy(false);
+        }}
         onSubmit={(event) => search(event, "search")}
       >
         <fieldset disabled={busy} className="ops-fields">

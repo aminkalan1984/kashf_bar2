@@ -666,6 +666,7 @@ export function Dashboard({ initialTime }: { initialTime: number }) {
         )}
         {!sample && page === "list" && (
           <FleetSearch
+            refreshed={snapshot.now}
             watch={watch}
             save={saveWatch}
             open={open}
