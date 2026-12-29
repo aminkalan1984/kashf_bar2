@@ -1091,12 +1091,7 @@ async function perform(body: z.infer<typeof command>) {
         if (!updated)
           throw new InputError("پیام تغییر کرده است. دوباره بررسی کنید.");
         const id = hash(
-          JSON.stringify([
-            body.id,
-            row.text,
-            row.published,
-            updated.analysis.rulesVersion,
-          ]),
+          JSON.stringify([body.id, row.text, updated.analysis.rulesVersion]),
         );
         if (
           body.verdict === "active" ||
