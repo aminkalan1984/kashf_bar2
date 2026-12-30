@@ -175,17 +175,23 @@ export function isTransportNotice(title: string) {
 // Only expiry of participation or bid submission closes procurement.
 // Questions and other intermediate stages can finish while bidding is open.
 function deadlineEnded(text: string) {
-  const deadline =
-    /مهلت ([^.،؛!؟]{0,64}?)(?:به پایان رسید|تمام شد|پایان یافت|منقضی شد)(?:ه(?: است)?)?(?!\p{L})/gu;
-  for (const match of text.matchAll(deadline)) {
-    const stage = match[1].trim();
+  const completed =
+    /(?:به پایان رسید|تمام شد|پایان یافت|منقضی شد|سپری شد)(?:ه(?: است)?)?(?!\p{L})/u;
+  const conditional =
+    /(?:^| )(?:اگر|چنانچه|در صورتی که|در صورتیکه|در فرض|هرگاه|به شرط)(?: |$)/;
+  const submission =
+    /^(?:ارسال|تحویل|تسلیم|ارائه|ثبت|دریافت|بارگذاری|اپلود) (?:پاکت|پیشنهاد|اسناد مناقصه|مدارک شرکت)/;
+  for (const clause of text.split(/[.؛!؟]/)) {
+    if (!clause.includes("مهلت") || conditional.test(clause)) continue;
+    const end = clause.search(completed);
+    if (end < 0) continue;
+    const before = clause.slice(0, end);
+    const start = before.lastIndexOf("مهلت ");
+    if (start < 0 || end - start > 100) continue;
+    const stage = before.slice(start + "مهلت ".length).trim();
     if (!stage || /^(?:مناقصه|فراخوان|شرکت|مشارکت|ثبت نام)(?: |$)/.test(stage))
       return true;
-    if (
-      /^(?:ارسال|تحویل|تسلیم|ارائه|ثبت|دریافت) (?:پاکت|پیشنهاد|اسناد مناقصه|مدارک شرکت)/.test(
-        stage,
-      )
-    )
+    if (stage.split(/ و |، */).some((part) => submission.test(part)))
       return true;
   }
   return false;
