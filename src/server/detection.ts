@@ -172,6 +172,25 @@ export function isTransportNotice(title: string) {
   );
 }
 
+// Only expiry of participation or bid submission closes procurement.
+// Questions and other intermediate stages can finish while bidding is open.
+function deadlineEnded(text: string) {
+  const deadline =
+    /مهلت ([^.،؛!؟]{0,64}?)(?:به پایان رسید|تمام شد|پایان یافت|منقضی شد)(?:ه(?: است)?)?(?!\p{L})/gu;
+  for (const match of text.matchAll(deadline)) {
+    const stage = match[1].trim();
+    if (!stage || /^(?:مناقصه|فراخوان|شرکت|مشارکت|ثبت نام)(?: |$)/.test(stage))
+      return true;
+    if (
+      /^(?:ارسال|تحویل|تسلیم|ارائه|ثبت|دریافت) (?:پاکت|پیشنهاد|اسناد مناقصه|مدارک شرکت)/.test(
+        stage,
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
 export const rulesVersion = 3;
 
 const closure =
@@ -237,9 +256,7 @@ function qualify(
       /(?:مناقصه|فراخوان)(?: (?:مذکور|فوق|یاد شده|حمل|عمومی|جاری|حاضر|به طور رسمی)){0,3} (?:منتفی|باطل|ملغی|کنسل|لغو|منقضی) (?:شد|است|گردید|اعلام شد)/.test(
         text,
       ) ||
-      /مهلت (?:[^.،؛!؟]{1,48} )?(?:به پایان رسید|تمام شد|پایان یافت|منقضی شد)(?![\p{L}])/u.test(
-        text,
-      )
+      deadlineEnded(text)
     )
       return reject("closed", "لغو یا پایان مهلت فراخوان گزارش شده است.");
     // Keep notices available for review through the import window unless dated.

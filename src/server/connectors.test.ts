@@ -399,7 +399,7 @@ describe("structured internet demand", () => {
     expect(
       analyze(
         rows[0].text +
-          "\nمدارک ارسال شده باید تا پایان مهلت کامل باشد. پیشنهاد بدون امضا باطل است.",
+          "\nمهلت طرح پرسش به پایان رسید. مدارک ارسال شده باید تا پایان مهلت کامل باشد. پیشنهاد بدون امضا باطل است.",
         now,
         false,
         null,
@@ -411,6 +411,7 @@ describe("structured internet demand", () => {
       "مناقصه منتفی است",
       "فراخوان باطل گردید",
       "مهلت تحویل پیشنهادها به پایان رسید",
+      "مهلت شرکت در مناقصه به پایان رسیده است",
     ])
       expect(
         analyze(rows[0].text + "\n" + phrase, now, false, null, rows[0]).status,
