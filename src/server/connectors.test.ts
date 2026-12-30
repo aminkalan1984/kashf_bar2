@@ -410,6 +410,7 @@ describe("structured internet demand", () => {
       "مناقصه لغو شد",
       "مناقصه منتفی است",
       "فراخوان باطل گردید",
+      "مهلت تحویل پیشنهادها به پایان رسید",
     ])
       expect(
         analyze(rows[0].text + "\n" + phrase, now, false, null, rows[0]).status,
