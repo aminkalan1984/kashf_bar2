@@ -116,6 +116,7 @@ export type Entry = Pick<
   "source" | "id" | "url" | "published" | "text"
 > & {
   publicationEstimated?: boolean;
+  sourceExpiry?: number;
   reuseUrl?: boolean;
   updateOnly?: boolean;
 };
@@ -343,6 +344,7 @@ export async function ingest(entries: Entry[], news = false) {
       text: messages.text,
       url: messages.url,
       published: messages.published,
+      expiry: sql<string | null>`${messages.analysis}->>'sourceExpiry'`,
       estimated: sql<
         boolean | null
       >`(${messages.analysis}->>'publicationEstimated')::boolean`,
@@ -379,6 +381,7 @@ export async function ingest(entries: Entry[], news = false) {
       (!old && !updateOnly) ||
       (old &&
         (old.text !== entry.text ||
+          Number(old.expiry) !== (entry.sourceExpiry ?? 0) ||
           (old.estimated !== false && entry.publicationEstimated === false)))
     )
       pendingEntries.push(entry);
@@ -393,29 +396,32 @@ export async function ingest(entries: Entry[], news = false) {
           publishedAt: entry.published,
         })),
       );
-  const changed = pendingEntries.map(({ publicationEstimated, ...entry }) => {
-    const old = existing.get(entry.id);
-    // Re-fetching an undated page cannot extend the opportunity lifetime.
-    const published =
-      publicationEstimated && old ? old.published : entry.published;
-    return {
-      ...entry,
-      firstSeen: now,
-      lastSeen: now,
-      published,
-      analysis: analyze(
-        entry.text,
+  const changed = pendingEntries.map(
+    ({ sourceExpiry, publicationEstimated, ...entry }) => {
+      const old = existing.get(entry.id);
+      // Re-fetching an undated page cannot extend the opportunity lifetime.
+      const published =
+        publicationEstimated && old ? old.published : entry.published;
+      return {
+        ...entry,
+        firstSeen: now,
+        lastSeen: now,
         published,
-        news,
-        engineResults.get(entry.id) ?? null,
-        {
-          source: entry.source,
-          url: entry.url,
-          publicationEstimated,
-        },
-      ),
-    };
-  });
+        analysis: analyze(
+          entry.text,
+          published,
+          news,
+          engineResults.get(entry.id) ?? null,
+          {
+            source: entry.source,
+            url: entry.url,
+            sourceExpiry,
+            publicationEstimated,
+          },
+        ),
+      };
+    },
+  );
   const fresh = changed.filter((row) => !existing.has(row.id));
   if (fresh.length)
     await db.insert(messages).values(fresh).onConflictDoNothing();
@@ -505,6 +511,7 @@ export async function reanalyze(limit = 500) {
         {
           source: row.source,
           url: row.url,
+          sourceExpiry: row.analysis?.sourceExpiry,
           publicationEstimated: row.analysis?.publicationEstimated,
         },
       );
@@ -1370,11 +1377,12 @@ async function runCollect(ids: string[], manual = false) {
     try {
       const result = await collect(lease.source, {}, lease.validators);
       const now = Date.now();
-      const interval = id.startsWith("tender:")
-        ? 12 * hour
-        : /^(feed|social):/.test(id)
-          ? 15 * 60000
-          : 45 * 60000;
+      const interval =
+        id.startsWith("tender:") || lease.source.category === "WP-TENDERS"
+          ? 12 * hour
+          : /^(feed|social):/.test(id)
+            ? 15 * 60000
+            : 45 * 60000;
       const patch = result.checkpoint ?? {
         checked: now,
         error: "",

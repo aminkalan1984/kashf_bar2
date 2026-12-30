@@ -159,7 +159,20 @@ function deadline(text: string, published: number, international: boolean) {
   };
 }
 
-export const rulesVersion = 2;
+export function isTransportNotice(title: string) {
+  const subject = normalize(title);
+  return (
+    /مناقصه|فراخوان|استعلام بها|انتخاب پیمانکار/.test(subject) &&
+    /(?:^|[^\p{L}])(?:حمل|بارگیری|ترابری|جابه ?جایی|تخلیه)(?!\p{L})/u.test(
+      subject,
+    ) &&
+    !/مسافر|سرویس کارکنان|ایاب و ذهاب|مزایده|خرید تجهیزات|حمل.{0,8}(?:نصب|اجرا)|تجهیز ناوگان/.test(
+      subject,
+    )
+  );
+}
+
+export const rulesVersion = 3;
 
 const closure =
   /لغو شد|منتفی|بار ?گیری شد|بار رفت|اعلام وصول|بار بسته|تکمیل شد|ماشین گرفت|پیدا شد|رزرو شد|بار نداریم|حمل شد|کنسل|تامین شد|نیاز ندار|نیازی نیست|بار برداشته شد|انجام شد|ارسال شد|بار داده شد|تکمیل ظرفیت|بار تمام شد|cancel(?:l)?ed|load taken|booked|تم الالغاء|груз снят/;
@@ -171,6 +184,7 @@ const request =
   /اعلام بار|بار (?:دار|موجود|اماده|فوری)|نیازمند (?:حمل|کامیون|ماشین|تریلی|خاور|نیسان|وانت)|نیاز به (?:حمل|کامیون|ماشین|تریلی|خاور|نیسان|وانت)|درخواست (?:حمل|ماشین)|حمل فوری|مشاهده جزییات بار|مشاهده جزئیات بار|truck needed|need (?:a )?truck|load available|freight request|مطلوب شاحن[ةه]|نحتاج شاحن[ةه]|нужн[аы] (?:машин|фур)|(?:tır|kamyon) aranıyor/;
 
 type Evidence = {
+  sourceExpiry?: number;
   source?: string;
   url?: string;
   publicationEstimated?: boolean;
@@ -183,6 +197,14 @@ function qualify(info: Analysis, raw: string, context: Evidence): Analysis {
   const estimated =
     context.publicationEstimated ?? /^(web|tender):/.test(context.source ?? "");
   const result = { ...info, publicationEstimated: estimated };
+  const expiry = context.sourceExpiry ?? info.sourceExpiry;
+  if (expiry) {
+    result.sourceExpiry = expiry;
+    result.expires = info.hardDeadline
+      ? Math.min(info.expires, expiry)
+      : expiry;
+    result.hardDeadline = true;
+  }
   function reject(
     status: "review" | "closed" | "other",
     reason: string,
@@ -199,6 +221,14 @@ function qualify(info: Analysis, raw: string, context: Evidence): Analysis {
     return reject("closed", "پایان یا لغو حمل گزارش شده است.");
   if (detectSpam(text).isSpam)
     return reject("other", "نشانه‌های متعدد هرزنامه در پیام وجود دارد.");
+  if (
+    context.source?.startsWith("feed:") &&
+    isTransportNotice(raw.split("\n", 1)[0])
+  )
+    return reject(
+      "review",
+      "فراخوان حمل شناسایی شد. مهلت و شرایط شرکت را در آگهی اصلی بررسی کنید.",
+    );
   if (capacity.test(text))
     return reject("other", "عرضهٔ ناوگان یا بارخواهی راننده");
   if (promotion.test(text))

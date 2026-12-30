@@ -1,3 +1,11 @@
+import {
+  demands,
+  wordpressNotices,
+  object,
+  str,
+  plain,
+  type Post,
+} from "./structured";
 import { parse as parseCsv } from "csv-parse/sync";
 import { load } from "cheerio";
 import { z } from "zod";
@@ -27,7 +35,7 @@ const config = z
         const url = new URL(value);
         return url.protocol === "https:" && !url.username && !url.password;
       }),
-    kind: z.enum(["rss", "json", "html", "csv"]),
+    kind: z.enum(["rss", "json", "html", "csv", "wp-tenders", "jsonld"]),
     selectors: z
       .object({
         item: z.string().min(1),
@@ -86,26 +94,52 @@ const social: Social[] = [
   },
 ];
 
+const tenders: Feed[] = [
+  ["oxinsteel", "فولاد اکسین خوزستان", "oxinsteel.ir", "حمل"],
+  ["nahavand", "سیمان نهاوند", "nahavandcement.com", "حمل"],
+  ["chilan", "چیلان", "chilanonline.com", "مناقصه حمل"],
+].map(([key, name, host, search]) => ({
+  id: "feed:wp-" + key,
+  name: "فراخوان حمل • " + name,
+  kind: "wp-tenders",
+  enabled: false,
+  url:
+    "https://" +
+    host +
+    "/wp-json/wp/v2/posts?" +
+    new URLSearchParams({
+      search,
+      per_page: "20",
+      _fields: "id,date_gmt,link,title,excerpt,status",
+    }),
+}));
+
 export function connectors(raw = process.env.KASHF_FEEDS): Connector[] {
-  if (!raw) return social;
+  if (!raw) return [...social, ...tenders];
   try {
     const feeds = z.array(config).max(50).parse(JSON.parse(raw));
     if (new Set(feeds.map((feed) => feed.id)).size !== feeds.length)
       throw new Error();
     return [
       ...social,
+      ...tenders.filter(
+        (row) => !feeds.some((feed) => "feed:" + feed.id === row.id),
+      ),
       ...feeds.map((feed) => ({ ...feed, id: "feed:" + feed.id })),
     ];
   } catch {
     console.error("KASHF_FEEDS: تنظیمات خوراک‌ها معتبر نیست.");
-    return social;
+    return [...social, ...tenders];
   }
 }
 
 export function connectorMetadata(source: Connector) {
-  const section = source.id.startsWith("social:")
-    ? "شبکه‌های اجتماعی"
-    : "خوراک و تابلوی بار";
+  const section =
+    source.kind === "wp-tenders"
+      ? "مناقصه تولیدکنندگان"
+      : source.id.startsWith("social:")
+        ? "شبکه‌های اجتماعی"
+        : "خوراک و تابلوی بار";
   return {
     id: source.id,
     name: source.name,
@@ -117,22 +151,6 @@ export function connectorMetadata(source: Connector) {
         ? "نیازمند دسترسی جست‌وجوی اخیر X و X_BEARER_TOKEN"
         : "",
   };
-}
-
-type Post = {
-  id?: string;
-  text: string;
-  url: string;
-  published: number | null;
-};
-
-function plain(html: string) {
-  const $ = load(html, null, false);
-  $("script,style,noscript").remove();
-  $("br,p,li").each((_, el) => {
-    $(el).after("\n");
-  });
-  return $.root().text().trim();
 }
 
 function parseXml(body: string): Post[] {
@@ -185,10 +203,6 @@ function parseHtml(
     });
 }
 
-const object = (value: unknown): Record<string, unknown> =>
-  value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-const str = (value: unknown) => (typeof value === "string" ? value.trim() : "");
-
 function parseJson(body: string, kind: Connector["kind"]): Post[] {
   const data: unknown =
     kind === "csv"
@@ -200,6 +214,11 @@ function parseJson(body: string, kind: Connector["kind"]): Post[] {
           to: 100,
         })
       : JSON.parse(body);
+  if (kind === "wp-tenders") {
+    if (!Array.isArray(data))
+      throw new ConnectorError("پاسخ وردپرس قابل خواندن نیست.");
+    return wordpressNotices(data);
+  }
   const root = object(data);
   if (kind === "x" && object(root.meta).result_count === 0 && !root.errors)
     return [];
@@ -281,11 +300,15 @@ export function parseConnector(
   now = Date.now(),
 ) {
   const posts =
-    source.kind === "rss"
-      ? parseXml(body)
-      : source.kind === "html" && source.selectors
-        ? parseHtml(body, source.selectors)
-        : parseJson(body, source.kind);
+    source.kind === "jsonld"
+      ? demands(body)
+      : source.kind === "rss"
+        ? parseXml(body)
+        : source.kind === "html" && source.selectors
+          ? parseHtml(body, source.selectors)
+          : parseJson(body, source.kind);
+  if (!posts)
+    throw new ConnectorError("دادهٔ ساخت‌یافتهٔ قابل خواندن در صفحه پیدا نشد.");
   const entries = [];
   for (const post of posts) {
     const published = post.published;
@@ -293,19 +316,23 @@ export function parseConnector(
       continue;
     const text = post.text.replace(/\0/g, "").trim().slice(0, 6000);
     const updateOnly = Boolean(
-      post.id &&
-      (source.kind === "json" || source.kind === "csv") &&
+      ((post.id && (source.kind === "json" || source.kind === "csv")) ||
+        (source.kind === "jsonld" && post.url)) &&
       source.id.startsWith("feed:") &&
       /^لغو شد/.test(text),
     );
-    if ((!post.url && !updateOnly) || (!updateOnly && !isFreightRelevant(text)))
+    if (
+      (!post.url && !updateOnly) ||
+      (!updateOnly && source.kind !== "wp-tenders" && !isFreightRelevant(text))
+    )
       continue;
     let url: string;
     try {
       const resolved = new URL(post.url || "/", source.url);
       url = normalizeUrl(resolved.href);
       // Board links can address distinct listings on the same page.
-      if (url && source.kind === "html") url += resolved.hash;
+      if (url && (source.kind === "html" || source.kind === "jsonld"))
+        url += resolved.hash;
     } catch {
       continue;
     }
@@ -313,6 +340,7 @@ export function parseConnector(
     entries.push({
       id: source.id + ":" + hash(post.id || url),
       source: source.id,
+      ...(post.sourceExpiry ? { sourceExpiry: post.sourceExpiry } : {}),
       ...(updateOnly ? { updateOnly: true, reuseUrl: !post.url } : {}),
       text,
       published,

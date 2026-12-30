@@ -83,6 +83,7 @@ export type Analysis = {
   expires: number;
   fingerprint: string;
   hardDeadline: boolean;
+  sourceExpiry?: number;
   klass?: TgClass;
   classConfidence?: number;
   extracted?: ExtractedSummary;

@@ -361,3 +361,85 @@ it("imports quoted partner CSV data and respects cache validators", async () => 
   expect((await pollConnector(source, result.validators)).unchanged).toBe(true);
   expect(fetch.mock.calls[1][1].headers["If-None-Match"]).toBe('"1"');
 });
+
+describe("structured internet demand", () => {
+  it("registers optional public sources and separates procurement from active loads", () => {
+    const builtins = connectors("").filter(
+      (source) => source.kind === "wp-tenders",
+    );
+    expect(builtins.map((row) => row.enabled)).toEqual([false, false, false]);
+    const post = {
+      id: 21,
+      link: url,
+      status: "publish",
+      date_gmt: date.slice(0, -1),
+      title: { rendered: "آگهی مناقصه حمل اسلب فولادی" },
+      excerpt: {
+        rendered: "<p>از اصفهان به بندرعباس</p><script>ignore()</script>",
+      },
+    };
+    const rows = parseConnector(
+      builtins[0],
+      JSON.stringify([
+        post,
+        { ...post, status: "draft" },
+        { ...post, date_gmt: "" },
+        ...[
+          "بررسی ظرفیت حمل ریلی",
+          "مناقصه حمل و نصب تجهیزات",
+          "مناقصه حمل مسافر",
+          "مناقصه خرید لوازم",
+        ].map((rendered) => ({ ...post, title: { rendered } })),
+      ]),
+      now,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ published: now, url });
+    expect(rows[0].text).not.toContain("ignore");
+    expect(analyze(rows[0].text, now, false, null, rows[0]).status).toBe(
+      "review",
+    );
+    expect(
+      parseConnector(builtins[0], JSON.stringify([post]), now + 32 * day),
+    ).toEqual([]);
+  });
+  it("reads separate JSON-LD demands, ignores offers and honors source expiry", () => {
+    const request = {
+      "@type": "Demand",
+      datePublished: date,
+      description: text,
+      validThrough: new Date(now + hour).toISOString(),
+      url,
+    };
+    const items = [
+      request,
+      { ...request, url: url + "#2", "@type": ["https://schema.org/Demand"] },
+      { ...request, "@type": "Offer" },
+      { ...request, datePublished: null },
+      { ...request, validThrough: "invalid" },
+      { ...request, url: "javascript:bad()" },
+    ];
+    const graph = {
+      "@graph": [
+        {
+          "@type": "ItemList",
+          itemListElement: items.map((item) => ({ "@type": "ListItem", item })),
+        },
+      ],
+    };
+    const body =
+      '<script type="application/ld+json">broken</script><script type="application/ld+json">' +
+      JSON.stringify(graph) +
+      "</script>";
+    const rows = parseConnector(feed("jsonld"), body, now);
+    expect(rows.map((row) => row.url)).toEqual([url, url + "#2"]);
+    expect(rows[0].id).not.toEqual(rows[1].id);
+    const analysis = analyze(rows[0].text, now, false, null, rows[0]);
+    expect(analysis).toMatchObject({
+      hardDeadline: true,
+      expires: now + hour,
+      sourceExpiry: now + hour,
+    });
+    expect(() => parseConnector(feed("jsonld"), "<html/>", now)).toThrow();
+  });
+});

@@ -151,3 +151,59 @@ it("walks equal publication times across page boundaries without losing records"
   }
   expect(ids.size).toBe(3001);
 }, 30000);
+
+it("keeps one structured demand through deadline edits and a sparse withdrawal", async () => {
+  const { ingest } = await import("./monitor");
+  const { connectors, parseConnector } = await import("./connectors");
+  const config = connectors(
+    JSON.stringify([
+      {
+        id: "structured",
+        name: "board",
+        kind: "jsonld",
+        url: "https://example.org/board",
+      },
+    ]),
+  ).find((source) => source.kind === "jsonld")!;
+  const now = Date.now();
+  const published = new Date(now).toISOString();
+  const body = (extra: object) =>
+    parseConnector(
+      config,
+      '<script type="application/ld+json">' +
+        JSON.stringify({
+          "@type": "Demand",
+          url: "/shipment",
+          datePublished: published,
+          ...extra,
+        }) +
+        "</script>",
+      now,
+    );
+  const description =
+    "اعلام بار از اصفهان به بندرعباس ۲۰ تن میلگرد نیازمند کامیون";
+  for (const minutes of [120, 60]) {
+    const expiry = now + minutes * 60000;
+    const rows = body({
+      description,
+      validThrough: new Date(expiry).toISOString(),
+    });
+    await ingest(rows);
+    await ingest(rows);
+    expect(
+      (
+        await local.query(
+          "select analysis->>'expires' as deadline from messages where source='feed:structured'",
+        )
+      ).rows,
+    ).toEqual([{ deadline: String(expiry) }]);
+  }
+  await ingest(body({ availability: "https://schema.org/Discontinued" }));
+  expect(
+    (
+      await local.query(
+        "select text,analysis->>'status' as status from messages where source='feed:structured'",
+      )
+    ).rows,
+  ).toEqual([{ text: "لغو شد\n" + description, status: "closed" }]);
+}, 30000);
