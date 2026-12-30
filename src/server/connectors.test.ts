@@ -396,6 +396,9 @@ describe("structured internet demand", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ published: now, url });
     expect(rows[0].text).not.toContain("ignore");
+    expect(analyze(rows[0].text, now, false, null, rows[0]).expires).toBe(
+      now + 31 * day,
+    );
     expect(analyze(rows[0].text, now, false, null, rows[0]).status).toBe(
       "review",
     );

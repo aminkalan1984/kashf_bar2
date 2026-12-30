@@ -191,7 +191,12 @@ type Evidence = {
 };
 
 // Also evaluate saved analyses from earlier versions on read, before grouping.
-function qualify(info: Analysis, raw: string, context: Evidence): Analysis {
+function qualify(
+  info: Analysis,
+  raw: string,
+  context: Evidence,
+  published: number,
+): Analysis {
   if (info.status === "signal") return info;
   const text = normalize(raw);
   const estimated =
@@ -224,11 +229,14 @@ function qualify(info: Analysis, raw: string, context: Evidence): Analysis {
   if (
     context.source?.startsWith("feed:") &&
     isTransportNotice(raw.split("\n", 1)[0])
-  )
+  ) {
+    // Keep notices available for review through the import window unless dated.
+    if (!result.hardDeadline) result.expires = published + 31 * day;
     return reject(
       "review",
       "فراخوان حمل شناسایی شد. مهلت و شرایط شرکت را در آگهی اصلی بررسی کنید.",
     );
+  }
   if (capacity.test(text))
     return reject("other", "عرضهٔ ناوگان یا بارخواهی راننده");
   if (promotion.test(text))
@@ -561,6 +569,7 @@ export function analyze(
     },
     raw,
     context,
+    published,
   );
 }
 
@@ -572,11 +581,16 @@ function qualifiedAnalysis(row: RecordItem) {
   return row.analysis.rulesVersion === rulesVersion &&
     !row.analysis.aiAnomaly?.isAnomaly
     ? row.analysis
-    : qualify(row.analysis, row.text, {
-        source: row.source,
-        url: row.url,
-        publicationEstimated: row.analysis.publicationEstimated,
-      });
+    : qualify(
+        row.analysis,
+        row.text,
+        {
+          source: row.source,
+          url: row.url,
+          publicationEstimated: row.analysis.publicationEstimated,
+        },
+        row.published,
+      );
 }
 
 export function consolidate(
