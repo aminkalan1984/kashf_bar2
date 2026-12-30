@@ -68,6 +68,7 @@ export async function request<T>(
     body
       ? {
           method: "POST",
+          signal,
           body: JSON.stringify(body),
           headers: { "Content-Type": "application/json", "X-Kashf": "monitor" },
         }
@@ -391,6 +392,15 @@ export function Details({ item, sample, save, review, busy }: DetailsProps) {
             time(item.published, true),
           ],
           ["پایان اعتبار", time(item.expires, true)],
+          ...(item.firstSeen
+            ? [["اولین دریافت", time(item.firstSeen, true)]]
+            : []),
+          ...(item.lastSeen
+            ? [["آخرین مشاهده", time(item.lastSeen, true)]]
+            : []),
+          ...(item.reviewed
+            ? [["آخرین بررسی", time(item.reviewed, true)]]
+            : []),
           ["امتیاز قواعد", `${fa(item.score)} از ۱۰۰`],
         ].map(([term, value]) => (
           <div key={term}>
@@ -399,6 +409,16 @@ export function Details({ item, sample, save, review, busy }: DetailsProps) {
           </div>
         ))}
       </dl>
+      {item.evidence && (
+        <details>
+          <summary>شواهد و بازنشرها ({fa(item.evidence.length)})</summary>
+          {item.evidence.map((row) => (
+            <p key={row.id}>
+              {row.source} · {time(row.published, true)} · <bdi>{row.id}</bdi>
+            </p>
+          ))}
+        </details>
+      )}
       {(item.klass || item.extracted) && (
         <div>
           <h3>دسته‌بندی و استخراج قواعد کشف‌بار</h3>

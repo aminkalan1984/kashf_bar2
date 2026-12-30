@@ -1,15 +1,7 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  inArray,
-  like,
-  lte,
-  notLike,
-  or,
-  sql,
-} from "drizzle-orm";
+import { retryTime, boundedText, type Validators } from "./transport";
+import { and, asc, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { enqueue, claim, finish, pilot } from "./queue";
+import { jobs } from "../../db/schema";
 import { load } from "cheerio";
 import { db } from "../../db/index";
 import {
@@ -26,14 +18,20 @@ import {
   connectors,
   connectorMetadata,
   ConnectorError,
-  fetchConnector,
+  pollConnector,
 } from "./connectors";
 import { classifyRules } from "./classifier";
 import { detectSpam } from "./spam";
 export { detectSpam, isBotUsername, spamScore } from "./spam";
 export { discoverChannels, discoverFromPosts } from "./discovery";
 import { detectLanguage } from "./ai";
-import { analyze, consolidate, hash, rulesVersion } from "./detection";
+import {
+  analyze,
+  consolidate,
+  hash,
+  rulesVersion,
+  qualifyRecord,
+} from "./detection";
 import { analyzeBatch, type EngineResult } from "./engine";
 import {
   fetchBale,
@@ -110,11 +108,17 @@ export function computeReliability(
   if (posts === 0 && source.checked) score -= 10;
   return Math.max(0, Math.min(100, Math.round(score)));
 }
-export class InputError extends Error {}
+export class InputError extends Error {
+  retryAt = 0;
+}
 export type Entry = Pick<
   RecordItem,
   "source" | "id" | "url" | "published" | "text"
-> & { publicationEstimated?: boolean; updateOnly?: boolean };
+> & {
+  publicationEstimated?: boolean;
+  reuseUrl?: boolean;
+  updateOnly?: boolean;
+};
 
 // Telegram web collector settings, adapted from kashfe_bar/freightmvp/telegram.py for a
 // scheduled server job: small page budgets per run, resumable cursors in the sources row.
@@ -265,8 +269,43 @@ export async function initialize(startup = true) {
   }
 }
 
-export async function snapshot() {
+// Page raw records before grouping. A cancellation can be many pages after its listing.
+export async function recordPage(after?: { published: number; id: string }) {
   await initialize();
+  const size = 200;
+  const list = after
+    ? []
+    : await db
+        .select()
+        .from(sources)
+        .orderBy(
+          desc(sources.enabled),
+          desc(sources.checked),
+          asc(sources.name),
+        );
+  const records = await db
+    .select()
+    .from(messages)
+    .where(
+      after
+        ? sql`(${messages.published},${messages.id}) > (${after.published},${after.id})`
+        : undefined,
+    )
+    .orderBy(asc(messages.published), asc(messages.id))
+    .limit(size + 1);
+  const last = records[size - 1];
+  return {
+    now: Date.now(),
+    sources: list,
+    approved: process.env.KASHF_PILOT_APPROVED === "1",
+    records: records.slice(0, size).map(qualifyRecord),
+    next:
+      records.length > size ? { id: last.id, published: last.published } : null,
+  };
+}
+
+export async function snapshot(startup = true) {
+  await initialize(startup);
   const now = Date.now();
   const [list, records] = await Promise.all([
     db
@@ -276,19 +315,13 @@ export async function snapshot() {
     db
       .select()
       .from(messages)
-      .orderBy(
-        desc(messages.saved),
-        desc(sql`coalesce(${messages.verdict}, ${messages.analysis}->>'status') in ('active','review','closed')
-        and (${messages.analysis}->>'expires')::bigint > ${now}`),
-        desc(messages.published),
-      )
-      .limit(3001),
+      .orderBy(asc(messages.published), asc(messages.id)),
   ]);
   return {
     now,
     sources: list,
-    items: consolidate(records.slice(0, 3000), list, now),
-    truncated: records.length > 3000,
+    items: consolidate(records, list, now),
+    approved: process.env.KASHF_PILOT_APPROVED === "1",
   };
 }
 
@@ -308,6 +341,7 @@ export async function ingest(entries: Entry[], news = false) {
     .select({
       id: messages.id,
       text: messages.text,
+      url: messages.url,
       published: messages.published,
       estimated: sql<
         boolean | null
@@ -321,9 +355,26 @@ export async function ingest(entries: Entry[], news = false) {
       ),
     );
   const existing = new Map(known.map((entry) => [entry.id, entry]));
+  if (known.length)
+    await db
+      .update(messages)
+      .set({ lastSeen: sql`greatest(${messages.lastSeen},${now})` })
+      .where(
+        inArray(
+          messages.id,
+          known.map((row) => row.id),
+        ),
+      );
   const pendingEntries: Entry[] = [];
-  for (const { updateOnly, ...entry } of batch) {
+  for (const { updateOnly, reuseUrl, ...entry } of batch) {
     const old = existing.get(entry.id);
+    if (old && updateOnly && entry.source.startsWith("feed:")) {
+      if (reuseUrl) entry.url = old.url;
+      if (entry.text === "لغو شد")
+        entry.text = old.text.startsWith("لغو شد")
+          ? old.text
+          : "لغو شد\n" + old.text;
+    }
     if (
       (!old && !updateOnly) ||
       (old &&
@@ -349,6 +400,8 @@ export async function ingest(entries: Entry[], news = false) {
       publicationEstimated && old ? old.published : entry.published;
     return {
       ...entry,
+      firstSeen: now,
+      lastSeen: now,
       published,
       analysis: analyze(
         entry.text,
@@ -380,13 +433,7 @@ export async function ingest(entries: Entry[], news = false) {
       continue;
     }
     await db.transaction(async (transaction) => {
-      await transaction.insert(events).values({
-        message: entry.id,
-        at: now,
-        action: "edit",
-        detail: existing.get(entry.id)!.text,
-      });
-      await transaction
+      const [edited] = await transaction
         .update(messages)
         .set({
           text: entry.text,
@@ -397,7 +444,20 @@ export async function ingest(entries: Entry[], news = false) {
           reviewed: null,
           note: "",
         })
-        .where(eq(messages.id, entry.id));
+        .where(
+          and(
+            eq(messages.id, entry.id),
+            eq(messages.text, existing.get(entry.id)!.text),
+          ),
+        )
+        .returning({ id: messages.id });
+      if (!edited) return;
+      await transaction.insert(events).values({
+        message: entry.id,
+        at: now,
+        action: "edit",
+        detail: existing.get(entry.id)!.text,
+      });
     });
   }
   return changed.length;
@@ -528,7 +588,7 @@ async function fetchPage(url: string) {
   let response: Response;
   try {
     response = await fetch(url, {
-      redirect: "follow",
+      redirect: "error",
       signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
       headers: {
         "User-Agent": USER_AGENT,
@@ -541,18 +601,17 @@ async function fetchPage(url: string) {
   }
   if (response.status === 429) {
     const retry = response.headers.get("retry-after");
-    throw new InputError(
-      `تلگرام محدودیت نرخ اعلام کرد${retry ? ` (${retry} ثانیه)` : ""}؛ بررسی بعدی به تعویق افتاد.`,
+    const error = new InputError(
+      "تلگرام محدودیت نرخ اعلام کرد؛ بررسی بعدی به تعویق افتاد.",
     );
+    error.retryAt = retryTime(retry);
+    throw error;
   }
   if (response.status === 404)
     throw new InputError("کانال پیدا نشد (HTTP 404).");
   if (!response.ok)
     throw new InputError(`دریافت ناموفق (HTTP ${response.status}).`);
-  const body = await response.text();
-  if (body.length > 2_500_000)
-    throw new InputError("اندازهٔ پاسخ بیش از حد مجاز است.");
-  return body;
+  return boundedText(response);
 }
 
 type CollectorState = { pages: number; seen: Map<number, TelegramPost> };
@@ -802,38 +861,35 @@ async function collectTelegram(source: Source, options: CollectOptions = {}) {
     .where(eq(telegramPosts.source, source.id));
   const title =
     source.name.startsWith("@") && info.title ? info.title : source.name;
-  await db
-    .update(sources)
-    .set({
-      name: title,
-      checked: now,
-      error: "",
-      count: state.seen.size,
-      subscribers: info.subscribers ?? source.subscribers ?? null,
-      hiMark: hi,
-      updateGap,
-      loMark: lo,
-      backfillDone,
-      posts: Number(stats?.posts || 0),
-      demand: Number(stats?.demand || 0),
-      lastPost: Number(stats?.lastPost || 0) || null,
-      spamCount: Number(stats?.spam || 0),
-      reliability: computeReliability(
-        source,
-        Number(stats?.posts || 0),
-        Number(stats?.demand || 0),
-        Number(stats?.spam || 0),
-      ),
-      due: updateGap || !backfillDone ? now + 2 * 60000 : now + 15 * 60000,
-    })
-    .where(eq(sources.id, source.id));
+  const checkpoint = {
+    name: title,
+    checked: now,
+    error: "",
+    count: state.seen.size,
+    subscribers: info.subscribers ?? source.subscribers ?? null,
+    hiMark: hi,
+    updateGap,
+    loMark: lo,
+    backfillDone,
+    posts: Number(stats?.posts || 0),
+    demand: Number(stats?.demand || 0),
+    lastPost: Number(stats?.lastPost || 0) || null,
+    spamCount: Number(stats?.spam || 0),
+    reliability: computeReliability(
+      source,
+      Number(stats?.posts || 0),
+      Number(stats?.demand || 0),
+      Number(stats?.spam || 0),
+    ),
+    due: updateGap || !backfillDone ? now + 2 * 60000 : now + 15 * 60000,
+  };
   void stopped;
-  return { count, seen: state.seen.size };
+  return { checkpoint, count, seen: state.seen.size };
 }
 
 function toInputError(error: unknown) {
   return error instanceof MessengerError
-    ? new InputError(error.message)
+    ? Object.assign(new InputError(error.message), { retryAt: error.retryAt })
     : error;
 }
 
@@ -951,39 +1007,36 @@ async function collectBale(source: Source) {
   const stored = await storeChannelPosts(source, "bale", data.posts, now);
   const profile = data.profile;
   const title = profile?.title || data.page.title || source.name;
-  await db
-    .update(sources)
-    .set({
-      name: title,
-      checked: now,
-      error: "",
-      count: data.posts.length,
-      subscribers: profile?.subscribers ?? source.subscribers ?? null,
-      hiMark: data.posts.length
-        ? Math.max(...data.posts.map((post) => post.published))
-        : (source.hiMark ?? null),
-      loMark: data.posts.length
-        ? Math.min(...data.posts.map((post) => post.published))
-        : (source.loMark ?? null),
-      backfillDone: true,
-      section: source.section || "بله",
-      category: source.category || "کانال بله",
-      declaredType: source.declaredType || "کانال",
-      note: source.note || (profile?.description || "").slice(0, 200),
-      posts: stored.stats.posts,
-      demand: stored.stats.demand,
-      lastPost: stored.stats.lastPost,
-      spamCount: 0,
-      reliability: computeReliability(
-        source,
-        stored.stats.posts,
-        stored.stats.demand,
-        0,
-      ),
-      due: now + 15 * 60000,
-    })
-    .where(eq(sources.id, source.id));
-  return { count: stored.count, seen: data.posts.length };
+  const checkpoint = {
+    name: title,
+    checked: now,
+    error: "",
+    count: data.posts.length,
+    subscribers: profile?.subscribers ?? source.subscribers ?? null,
+    hiMark: data.posts.length
+      ? Math.max(...data.posts.map((post) => post.published))
+      : (source.hiMark ?? null),
+    loMark: data.posts.length
+      ? Math.min(...data.posts.map((post) => post.published))
+      : (source.loMark ?? null),
+    backfillDone: true,
+    section: source.section || "بله",
+    category: source.category || "کانال بله",
+    declaredType: source.declaredType || "کانال",
+    note: source.note || (profile?.description || "").slice(0, 200),
+    posts: stored.stats.posts,
+    demand: stored.stats.demand,
+    lastPost: stored.stats.lastPost,
+    spamCount: 0,
+    reliability: computeReliability(
+      source,
+      stored.stats.posts,
+      stored.stats.demand,
+      0,
+    ),
+    due: now + 15 * 60000,
+  };
+  return { checkpoint, count: stored.count, seen: data.posts.length };
 }
 
 async function collectEitaa(source: Source, options: CollectOptions = {}) {
@@ -1068,41 +1121,36 @@ async function collectEitaa(source: Source, options: CollectOptions = {}) {
   }
   const posts = [...seen.values()];
   const stored = await storeChannelPosts(source, "eitaa", posts, now);
-  await db
-    .update(sources)
-    .set({
-      name: title || source.name,
-      checked: now,
-      error: "",
-      count: posts.length,
-      subscribers,
-      hiMark: hi,
-      updateGap,
-      loMark: lo,
-      backfillDone,
-      section: source.section || "ایتا",
-      category: source.category || "کانال ایتا",
-      declaredType: source.declaredType || "کانال",
-      note: source.note || description.slice(0, 200),
-      posts: stored.stats.posts,
-      demand: stored.stats.demand,
-      lastPost: stored.stats.lastPost,
-      spamCount: 0,
-      reliability: computeReliability(
-        source,
-        stored.stats.posts,
-        stored.stats.demand,
-        0,
-      ),
-      due: updateGap || !backfillDone ? now + 2 * 60000 : now + 15 * 60000,
-    })
-    .where(eq(sources.id, source.id));
-  return { count: stored.count, seen: posts.length };
+  const checkpoint = {
+    name: title || source.name,
+    checked: now,
+    error: "",
+    count: posts.length,
+    subscribers,
+    hiMark: hi,
+    updateGap,
+    loMark: lo,
+    backfillDone,
+    section: source.section || "ایتا",
+    category: source.category || "کانال ایتا",
+    declaredType: source.declaredType || "کانال",
+    note: source.note || description.slice(0, 200),
+    posts: stored.stats.posts,
+    demand: stored.stats.demand,
+    lastPost: stored.stats.lastPost,
+    spamCount: 0,
+    reliability: computeReliability(
+      source,
+      stored.stats.posts,
+      stored.stats.demand,
+      0,
+    ),
+    due: updateGap || !backfillDone ? now + 2 * 60000 : now + 15 * 60000,
+  };
+  return { checkpoint, count: stored.count, seen: posts.length };
 }
 
-async function collectRubika(
-  source: Source,
-): Promise<{ count: number; seen: number }> {
+async function collectRubika(source: Source) {
   const username = channelUsername(source.id);
   const now = Date.now();
   const config = rubikaConfig();
@@ -1129,32 +1177,29 @@ async function collectRubika(
     // Without a bot token or account session Rubika only gives the public
     // profile. Keep the source healthy and refresh its metadata instead of
     // recording the same access error forever.
-    await db
-      .update(sources)
-      .set({
-        name: profile.title,
-        subscribers: profile.subscribers ?? source.subscribers ?? null,
-        section: source.section || "روبیکا",
-        category: source.category || "کانال روبیکا",
-        declaredType: source.declaredType || "کانال",
-        note: (profile.description || source.note || "").slice(0, 200),
-        checked: now,
-        error: "",
-        count: 0,
-        backfillDone: true,
+    const checkpoint = {
+      name: profile.title,
+      subscribers: profile.subscribers ?? source.subscribers ?? null,
+      section: source.section || "روبیکا",
+      category: source.category || "کانال روبیکا",
+      declaredType: source.declaredType || "کانال",
+      note: (profile.description || source.note || "").slice(0, 200),
+      checked: now,
+      error: "",
+      count: 0,
+      backfillDone: true,
+      posts,
+      demand,
+      lastPost,
+      reliability: computeReliability(
+        { ...source, error: "" },
         posts,
         demand,
-        lastPost,
-        reliability: computeReliability(
-          { ...source, error: "" },
-          posts,
-          demand,
-          0,
-        ),
-        due: now + 15 * 60000,
-      })
-      .where(eq(sources.id, source.id));
-    return { count: 0, seen: 0 };
+        0,
+      ),
+      due: now + 15 * 60000,
+    };
+    return { checkpoint, count: 0, seen: 0 };
   }
   let profile = null;
   try {
@@ -1183,39 +1228,36 @@ async function collectRubika(
     );
   }
   const stored = await storeChannelPosts(source, "rubika", posts, now);
-  await db
-    .update(sources)
-    .set({
-      name: profile?.title || source.name,
-      subscribers: profile?.subscribers ?? source.subscribers ?? null,
-      section: source.section || "روبیکا",
-      category: source.category || "کانال روبیکا",
-      declaredType: source.declaredType || "کانال",
-      note: (profile?.description || source.note || "").slice(0, 200),
-      checked: now,
-      error: "",
-      count: posts.length,
-      hiMark: posts.length
-        ? Math.max(...posts.map((post) => post.published))
-        : (source.hiMark ?? null),
-      loMark: posts.length
-        ? Math.min(...posts.map((post) => post.published))
-        : (source.loMark ?? null),
-      backfillDone: true,
-      posts: stored.stats.posts,
-      demand: stored.stats.demand,
-      lastPost: stored.stats.lastPost,
-      spamCount: 0,
-      reliability: computeReliability(
-        { ...source, error: "" },
-        stored.stats.posts,
-        stored.stats.demand,
-        0,
-      ),
-      due: now + 15 * 60000,
-    })
-    .where(eq(sources.id, source.id));
-  return { count: stored.count, seen: posts.length };
+  const checkpoint = {
+    name: profile?.title || source.name,
+    subscribers: profile?.subscribers ?? source.subscribers ?? null,
+    section: source.section || "روبیکا",
+    category: source.category || "کانال روبیکا",
+    declaredType: source.declaredType || "کانال",
+    note: (profile?.description || source.note || "").slice(0, 200),
+    checked: now,
+    error: "",
+    count: posts.length,
+    hiMark: posts.length
+      ? Math.max(...posts.map((post) => post.published))
+      : (source.hiMark ?? null),
+    loMark: posts.length
+      ? Math.min(...posts.map((post) => post.published))
+      : (source.loMark ?? null),
+    backfillDone: true,
+    posts: stored.stats.posts,
+    demand: stored.stats.demand,
+    lastPost: stored.stats.lastPost,
+    spamCount: 0,
+    reliability: computeReliability(
+      { ...source, error: "" },
+      stored.stats.posts,
+      stored.stats.demand,
+      0,
+    ),
+    due: now + 15 * 60000,
+  };
+  return { checkpoint, count: stored.count, seen: posts.length };
 }
 
 async function collectWeb(source: Source, provider: WebProvider) {
@@ -1274,7 +1316,17 @@ async function collectTender(source: Source) {
   return { count: await ingest(entries), seen: chosen.length };
 }
 
-async function collect(source: Source, options: CollectOptions = {}) {
+async function collect(
+  source: Source,
+  options: CollectOptions = {},
+  cache?: Validators | null,
+): Promise<{
+  count: number;
+  seen: number;
+  validators?: Validators;
+  checkpoint?: Partial<typeof sources.$inferInsert>;
+  hiMark?: number;
+}> {
   if (telegramChannel.test(source.id)) return collectTelegram(source, options);
   const platform = channelPlatform(source.id);
   if (platform === "bale") return collectBale(source);
@@ -1286,8 +1338,12 @@ async function collect(source: Source, options: CollectOptions = {}) {
   if (platform === "feed" || platform === "social") {
     const config = connectors().find((row) => row.id === source.id);
     if (!config) throw new InputError("تنظیمات منبع در دسترس نیست.");
-    const rows = await fetchConnector(config);
-    return { count: await ingest(rows), seen: rows.length };
+    const { rows, validators, unchanged } = await pollConnector(config, cache);
+    return {
+      count: await ingest(rows),
+      seen: unchanged ? source.count : rows.length,
+      validators,
+    };
   }
   const url = feeds[source.id];
   if (!url) throw new InputError("منبع ناشناخته است.");
@@ -1298,116 +1354,92 @@ async function collect(source: Source, options: CollectOptions = {}) {
   });
   if (!response.ok)
     throw new InputError(`دریافت ناموفق (HTTP ${response.status})`);
-  const body = await response.text();
-  if (body.length > 2500000)
-    throw new InputError("اندازهٔ پاسخ بیش از حد مجاز است.");
+  const body = await boundedText(response);
   const rows = headlines(body, source.id);
   const count = await ingest(rows, true);
   return { count, seen: rows.length };
 }
 
-async function runCollect(list: (typeof sources.$inferSelect)[]) {
-  let checked = 0;
-  let errors = 0;
-  let count = 0;
-  for (const source of list) {
-    const now = Date.now();
-    const [lease] = await db
-      .update(sources)
-      .set({ due: now + 2 * 60000 })
-      .where(
-        and(
-          eq(sources.enabled, true),
-          eq(sources.id, source.id),
-          eq(sources.due, source.due),
-        ),
-      )
-      .returning({ id: sources.id });
+async function runCollect(ids: string[], manual = false) {
+  if (manual) await enqueue(ids, true);
+  const totals = { checked: 0, errors: 0, count: 0 };
+  for (const id of ids) {
+    const lease = await claim(id);
     if (!lease) continue;
-    let ingested = 0;
-    let error = "";
-    let seen = 0;
-    let hiMark: number | undefined;
+    totals.checked++;
     try {
-      const result = await collect(source);
-      if ("hiMark" in result && typeof result.hiMark === "number")
-        hiMark = result.hiMark;
-      ingested = result.count;
-      seen = result.seen;
-    } catch (failure) {
-      error =
-        failure instanceof InputError || failure instanceof ConnectorError
-          ? failure.message
-          : "دریافت یا پردازش منبع ناموفق بود. دوباره تلاش کنید.";
-    }
-    if (error) {
-      const permanent =
-        channelId.test(source.id) && permanentTelegramError(error);
-      await db
-        .update(sources)
-        .set({
-          checked: now,
-          error,
-          due: now + (channelId.test(source.id) ? hour : 45 * 60000),
-          ...(permanent ? { enabled: false } : {}),
-        })
-        .where(eq(sources.id, source.id));
-    } else if (!channelId.test(source.id)) {
-      const interval = source.id.startsWith("tender:")
+      const result = await collect(lease.source, {}, lease.validators);
+      const now = Date.now();
+      const interval = id.startsWith("tender:")
         ? 12 * hour
-        : /^(feed|social):/.test(source.id)
+        : /^(feed|social):/.test(id)
           ? 15 * 60000
           : 45 * 60000;
-      await db
-        .update(sources)
-        .set({
-          checked: now,
-          error: "",
-          count: seen,
-          hiMark,
-          due: now + interval,
-        })
-        .where(eq(sources.id, source.id));
+      const patch = result.checkpoint ?? {
+        checked: now,
+        error: "",
+        count: result.seen,
+        hiMark:
+          "hiMark" in result && typeof result.hiMark === "number"
+            ? result.hiMark
+            : undefined,
+        due: now + interval,
+      };
+      await finish(lease, result.count, "", false, 0, patch, result.validators);
+      totals.count += result.count;
+    } catch (failure) {
+      const known =
+        failure instanceof InputError ||
+        failure instanceof ConnectorError ||
+        failure instanceof MessengerError;
+      const error = known
+        ? failure.message
+        : "دریافت یا پردازش منبع ناموفق بود. دوباره تلاش کنید.";
+      await finish(
+        lease,
+        0,
+        error,
+        channelId.test(id) && permanentTelegramError(error),
+        known ? failure.retryAt : 0,
+      );
+      totals.errors++;
     }
-    checked++;
-    if (error) errors++;
-    count += ingested;
   }
-  return { checked, errors, count };
+  return totals;
 }
 
-export async function synchronize(id?: string, scheduled = false) {
-  await initialize(!scheduled);
-  const now = Date.now();
-  const due = scheduled
-    ? lte(sources.due, now)
-    : or(lte(sources.checked, now - 60000), eq(sources.due, 0));
-  // Bale exposes only ten posts with no older-page cursor. Reserve enough
-  // capacity for the 46 catalog channels across three five-minute ticks.
-  const separateBale = scheduled && !id;
-  const list = await db
-    .select()
+export async function schedule() {
+  await initialize(false);
+  const due = await db
+    .select({ id: sources.id })
     .from(sources)
+    .where(and(eq(sources.enabled, true), lte(sources.due, Date.now())));
+  await enqueue(due.map((row) => row.id));
+}
+
+export async function work() {
+  const policies = pilot();
+  const waiting = await db
+    .select({ id: jobs.source })
+    .from(jobs)
+    .innerJoin(sources, eq(jobs.source, sources.id))
     .where(
       and(
         eq(sources.enabled, true),
-        id ? eq(sources.id, id) : undefined,
-        separateBale ? notLike(sources.id, "bale:%") : undefined,
-        due,
+        inArray(jobs.state, ["queued", "retry", "running"]),
+        lte(jobs.available, Date.now()),
       ),
     )
-    .orderBy(asc(sources.due))
-    .limit(5);
-  if (!separateBale) return runCollect(list);
-  const bale = await db
-    .select()
-    .from(sources)
-    .where(and(eq(sources.enabled, true), like(sources.id, "bale:%"), due))
-    .orderBy(asc(sources.due), asc(sources.id))
-    .limit(16);
-  const batches = [runCollect(list)];
-  for (let start = 0; start < bale.length; start += 4)
-    batches.push(runCollect(bale.slice(start, start + 4)));
+    .orderBy(asc(jobs.available), asc(sources.due), asc(jobs.source));
+  const ids = waiting
+    .map((row) => row.id)
+    .filter((id) => !policies || policies.has(id));
+  const bale = ids.filter((id) => id.startsWith("bale:")).slice(0, 16);
+  const batches = [
+    runCollect(ids.filter((id) => !id.startsWith("bale:")).slice(0, 5)),
+  ];
+  for (let index = 0; index < bale.length; index += 4)
+    batches.push(runCollect(bale.slice(index, index + 4)));
   const totals = { checked: 0, errors: 0, count: 0 };
   for (const result of await Promise.all(batches)) {
     totals.checked += result.checked;
@@ -1415,6 +1447,30 @@ export async function synchronize(id?: string, scheduled = false) {
     totals.count += result.count;
   }
   return totals;
+}
+
+export async function synchronize(id?: string, scheduled = false) {
+  if (scheduled && !id) {
+    await schedule();
+    return work();
+  }
+  await initialize(!scheduled);
+  const list = await db
+    .select()
+    .from(sources)
+    .where(
+      and(
+        eq(sources.enabled, true),
+        id ? eq(sources.id, id) : undefined,
+        or(lte(sources.checked, Date.now() - 60000), eq(sources.due, 0)),
+      ),
+    )
+    .orderBy(asc(sources.due))
+    .limit(5);
+  return runCollect(
+    list.map((row) => row.id),
+    true,
+  );
 }
 
 type StartupSyncResult = {
@@ -1427,15 +1483,25 @@ type StartupSyncResult = {
 async function startupCollect(
   source: Source,
   platform: "tg" | "bale" | "eitaa" | "rubika",
-): Promise<{ count: number; error: string }> {
-  const now = Date.now();
+): Promise<{
+  count: number;
+  error: string;
+  retryAt?: number;
+  checkpoint?: Partial<typeof sources.$inferInsert>;
+}> {
   const attempt = async () => {
     try {
       const result = await collect(source, { latestOnly: true });
-      return { count: result.count, error: "" };
+      return {
+        count: result.count,
+        error: "",
+        checkpoint: result.checkpoint,
+        retryAt: 0,
+      };
     } catch (failure) {
       return {
         count: 0,
+        retryAt: failure instanceof InputError ? failure.retryAt : 0,
         error:
           failure instanceof InputError || failure instanceof ConnectorError
             ? failure.message
@@ -1446,22 +1512,12 @@ async function startupCollect(
   let result = await attempt();
   if (
     result.error &&
+    !pilot() &&
+    result.retryAt <= Date.now() + (platform === "eitaa" ? 10000 : 4500) &&
     /429|محدودیت نرخ|اتصال به تلگرام برقرار نشد/.test(result.error)
   ) {
     await sleep(platform === "eitaa" ? 10000 : 4500);
     result = await attempt();
-  }
-  if (result.error) {
-    const permanent = permanentTelegramError(result.error);
-    await db
-      .update(sources)
-      .set({
-        checked: now,
-        error: result.error,
-        due: now + hour,
-        ...(permanent ? { enabled: false } : {}),
-      })
-      .where(eq(sources.id, source.id));
   }
   return result;
 }
@@ -1483,6 +1539,7 @@ export async function runStartupSync(): Promise<StartupSyncResult> {
     if (source.id.startsWith("rubika:")) return rubika;
     return source.id.startsWith("bale:") || source.id.startsWith("eitaa:");
   });
+  await enqueue(candidates.map((row) => row.id));
   const groups: Record<"tg" | "bale" | "eitaa" | "rubika", typeof candidates> =
     {
       tg: [],
@@ -1516,9 +1573,19 @@ export async function runStartupSync(): Promise<StartupSyncResult> {
       while (next < list.length) {
         const source = list[next++];
         if (!source) break;
+        const lease = await claim(source.id);
+        if (!lease) continue;
         const result = await startupCollect(
-          source,
+          lease.source,
           channelPlatform(source.id) as "tg" | "bale" | "eitaa" | "rubika",
+        );
+        await finish(
+          lease,
+          result.count,
+          result.error,
+          permanentTelegramError(result.error),
+          result.retryAt,
+          result.checkpoint,
         );
         totals.checked += 1;
         if (result.error) totals.errors += 1;
@@ -1543,7 +1610,10 @@ export async function runStartupSync(): Promise<StartupSyncResult> {
 // oldest scheduled first, without waiting for the one-minute gate.
 export async function synchronizeMany(ids: string[]) {
   await initialize();
-  const unique = [...new Set(ids)].slice(0, 300);
+  const policies = pilot();
+  const unique = [...new Set(ids)]
+    .filter((id) => !policies || policies.has(id))
+    .slice(0, 300);
   if (!unique.length) return { checked: 0, errors: 0, count: 0 };
   const list = await db
     .select()
@@ -1551,5 +1621,8 @@ export async function synchronizeMany(ids: string[]) {
     .where(and(eq(sources.enabled, true), inArray(sources.id, unique)))
     .orderBy(asc(sources.due))
     .limit(5);
-  return runCollect(list);
+  return runCollect(
+    list.map((row) => row.id),
+    true,
+  );
 }

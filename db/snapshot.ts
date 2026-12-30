@@ -14,6 +14,9 @@ export const LOCAL_TABLES = [
   "telegram_posts",
   "channel_posts",
   "freight_events",
+  "monitor_jobs",
+  "monitor_attempts",
+  "reference_labels",
 ] as const;
 export type LocalTable = (typeof LOCAL_TABLES)[number];
 
@@ -23,6 +26,9 @@ const ORDER_BY: Record<LocalTable, string> = {
   telegram_posts: "published, id",
   channel_posts: "published, id",
   freight_events: "id",
+  monitor_jobs: "source",
+  monitor_attempts: "started,token",
+  reference_labels: "id",
 };
 
 const GLOBAL_KEY = "__kashfLocalDbExecutor";
@@ -143,11 +149,7 @@ async function writeFiles(tables: SnapshotTables) {
     const meta = { version: 1, savedAt: new Date().toISOString(), counts };
     const metaFile = path.join(directory, "meta.json");
     const tempMeta = `${metaFile}.${process.pid}.${++tempCounter}.tmp`;
-    await writeFile(
-      tempMeta,
-      JSON.stringify(meta, null, 2) + "\n",
-      "utf8",
-    );
+    await writeFile(tempMeta, JSON.stringify(meta, null, 2) + "\n", "utf8");
     await rename(tempMeta, metaFile);
   }
   return changed;

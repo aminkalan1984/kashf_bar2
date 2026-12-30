@@ -4529,3 +4529,32 @@ blockquote {
     animation: none;
   }
 }
+
+.ops {
+  margin-bottom: 18px;
+  padding: 18px 22px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.ops summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--green);
+}
+.ops > .stack {
+  margin-top: 16px;
+}
+.ops-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: 12px;
+  padding: 0;
+  border: 0;
+}
+.ops .toolbar {
+  flex-wrap: wrap;
+}
+.ops input {
+  min-width: 0;
+  width: 100%;
+}

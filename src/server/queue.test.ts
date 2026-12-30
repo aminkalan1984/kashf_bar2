@@ -1,0 +1,153 @@
+// @vitest-environment node
+import { db } from "../../db/index";
+import { NetlifyDB } from "@netlify/database-dev";
+import { resolve } from "node:path";
+import { beforeAll, afterAll, it, expect, vi } from "vitest";
+import { enqueue, claim, finish } from "./queue";
+
+const local = new NetlifyDB({ logger: () => {} });
+beforeAll(async () => {
+  const url = await local.start();
+  await local.applyMigrations(resolve("netlify/database/migrations"));
+  const server = (
+    local as unknown as { server: { address(): { address: string } } }
+  ).server.address();
+  const host = server.address;
+  vi.stubEnv(
+    "NETLIFY_DB_URL",
+    url.replace(
+      "@localhost:",
+      "@" + (host.includes(":") ? "[" + host + "]" : host) + ":",
+    ),
+  );
+  vi.stubEnv("NETLIFY_DB_DRIVER", "server");
+  await local.exec(
+    "insert into sources(id,name,enabled) values ('feed:test','test',true)",
+  );
+}, 30000);
+afterAll(async () => {
+  await (db.$client as { end(): Promise<void> }).end();
+  vi.unstubAllEnvs();
+  await local.stop();
+});
+it("recovers expired jobs, fences stale workers and limits pilot attempts", async () => {
+  const id = "feed:test";
+  vi.stubEnv(
+    "KASHF_PILOT",
+    JSON.stringify({
+      [id]: {
+        owner: "test",
+        permission: "fixture",
+        dailyRuns: 3,
+        intervalMinutes: 1,
+      },
+    }),
+  );
+  await enqueue([id, "tg:other"]);
+  await enqueue([id]);
+  const first = await claim(id);
+  expect(first).toBeDefined();
+  expect(await claim(id)).toBeUndefined();
+  await local.exec("update monitor_jobs set available=0,last_start=0");
+  const second = await claim(id);
+  expect(second?.failures).toBe(1);
+  await finish(first!, 1, "", false, 0, { hiMark: 10 });
+  await finish(second!, 0, "offline");
+  expect(await claim(id)).toBeUndefined();
+  await local.exec("update monitor_jobs set available=0,last_start=0");
+  const third = await claim(id);
+  expect(third?.failures).toBe(2);
+  await finish(third!, 2, "", false, 0, { hiMark: 20 });
+  await enqueue([id]);
+  await local.exec("update monitor_jobs set last_start=0");
+  expect(await claim(id)).toBeUndefined();
+  expect(
+    (await local.query("select hi_mark::int as mark from sources")).rows,
+  ).toEqual([{ mark: 20 }]);
+  expect(
+    (
+      await local.query("select outcome from monitor_attempts order by started")
+    ).rows.map((r: any) => r.outcome),
+  ).toEqual(["timeout", "retry", "done"]);
+}, 20000);
+
+it("processes only the three configured pilot fixtures via scheduler and worker", async () => {
+  const { schedule, work } = await import("./monitor");
+  const policy = {
+    owner: "test",
+    permission: "fixtures only",
+    dailyRuns: 10,
+    intervalMinutes: 5,
+  };
+  vi.stubEnv(
+    "KASHF_PILOT",
+    JSON.stringify({
+      "tg:testbar": policy,
+      "eitaa:testeitaa": policy,
+      "feed:partner": policy,
+    }),
+  );
+  vi.stubEnv(
+    "KASHF_FEEDS",
+    JSON.stringify([
+      {
+        id: "partner",
+        name: "Partner",
+        url: "https://example.org/loads",
+        kind: "json",
+        enabled: true,
+      },
+    ]),
+  );
+  await local.exec(
+    "insert into sources(id,name,enabled,backfill_done,hi_mark,lo_mark) values ('tg:testbar','test',true,true,4,1),('eitaa:testeitaa','test',true,true,4,1)",
+  );
+  const published = new Date().toISOString();
+  const text = "اعلام بار از اصفهان به بندرعباس ۲۰ تن میلگرد نیازمند کامیون";
+  const fetch = vi.fn(async (url: string) => {
+    if (url === "https://example.org/loads")
+      return Response.json([{ id: "load", text, published, url: "/load" }]);
+    if (url === "https://t.me/s/testbar")
+      return new Response(
+        `<section class="tgme_channel_history js-message_history"><div class="tgme_widget_message js-widget_message" data-post="testbar/5"><div class="tgme_widget_message_text js-message_text">${text}</div><a class="tgme_widget_message_date" href="https://t.me/testbar/5"><time datetime="${published}"></time></a></div></section>`,
+      );
+    if (url === "https://eitaa.com/testeitaa")
+      return new Response(
+        `<div class="js-widget_message_wrap"><div class="js-widget_message" data-post="testeitaa/5"><div class="js-message_text">${text}</div><time datetime="${published}"></time></div></div>`,
+      );
+    throw new Error("Unexpected URL");
+  });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await schedule();
+    await schedule();
+    expect(await work()).toEqual({ checked: 3, errors: 0, count: 3 });
+    expect(await work()).toEqual({ checked: 0, errors: 0, count: 0 });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(
+      (await local.query("select count(*)::int as total from messages")).rows,
+    ).toEqual([{ total: 3 }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 30000);
+
+it("walks equal publication times across page boundaries without losing records", async () => {
+  vi.stubEnv("KASHF_SKIP_STARTUP_SYNC", "1");
+  const { recordPage } = await import("./monitor");
+  const { analyze } = await import("./detection");
+  const analysis = analyze("بار ۲۰ تن میلگرد از تهران به تبریز", Date.now());
+  await local.query(
+    "insert into messages(id,source,text,url,published,analysis) select 'bulk-'||i,'file','test','',100,$1::jsonb from generate_series(1,3001) i",
+    [JSON.stringify(analysis)],
+  );
+  const ids = new Set<string>();
+  let page = await recordPage();
+  for (;;) {
+    for (const row of page.records)
+      if (row.id.startsWith("bulk-")) ids.add(row.id);
+    if (!page.next) break;
+    page = await recordPage(page.next);
+  }
+  expect(ids.size).toBe(3001);
+}, 30000);

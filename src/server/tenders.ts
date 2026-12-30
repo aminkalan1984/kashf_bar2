@@ -1,3 +1,4 @@
+import { boundedText } from "./transport";
 import { load } from "cheerio";
 import config from "../../data/producers-tenders-config.json";
 import { toGregorian } from "jalaali-js";
@@ -48,28 +49,30 @@ export const tenderKeywordsInclude: string[] = defaults.keywords_include;
 export const tenderKeywordsExclude: string[] = defaults.keywords_exclude;
 export const tenderDatePattern = new RegExp(defaults.date_pattern);
 
-export const tenderCatalog: TenderSourceConfig[] = config.sources.map((source) => ({
-  id: source.id,
-  industry: source.industry,
-  company: source.company,
-  url: source.url,
-  type: source.type,
-  method: source.method,
-  access: source.access,
-  probeStatus: source.probe_status,
-  verified: source.verified,
-  selectors: {
-    list_container: source.selectors.list_container,
-    item: source.selectors.item,
-    title: source.selectors.title as TenderSelectorSpec,
-    link: source.selectors.link as TenderSelectorSpec,
-    date: source.selectors.date as TenderSelectorSpec,
-    pdf: source.selectors.pdf as TenderSelectorSpec,
-    pagination: source.selectors.pagination,
-  },
-  urlsExtra: source.urls_extra ?? [],
-  notes: source.notes,
-}));
+export const tenderCatalog: TenderSourceConfig[] = config.sources.map(
+  (source) => ({
+    id: source.id,
+    industry: source.industry,
+    company: source.company,
+    url: source.url,
+    type: source.type,
+    method: source.method,
+    access: source.access,
+    probeStatus: source.probe_status,
+    verified: source.verified,
+    selectors: {
+      list_container: source.selectors.list_container,
+      item: source.selectors.item,
+      title: source.selectors.title as TenderSelectorSpec,
+      link: source.selectors.link as TenderSelectorSpec,
+      date: source.selectors.date as TenderSelectorSpec,
+      pdf: source.selectors.pdf as TenderSelectorSpec,
+      pagination: source.selectors.pagination,
+    },
+    urlsExtra: source.urls_extra ?? [],
+    notes: source.notes,
+  }),
+);
 
 const USER_AGENT = defaults.user_agent;
 const TIMEOUT_MS = defaults.timeout_seconds * 1000;
@@ -130,7 +133,12 @@ function parseDateText(value: string): number | null {
   return Number.isFinite(date.getTime()) ? date.getTime() : null;
 }
 
-function selectorText($root: ReturnType<typeof load>, spec: TenderSelectorSpec, item: any, scopeText: string) {
+function selectorText(
+  $root: ReturnType<typeof load>,
+  spec: TenderSelectorSpec,
+  item: any,
+  scopeText: string,
+) {
   if (!spec) return "";
   if (typeof spec === "string") {
     const found = item.find(spec).first();
@@ -140,9 +148,9 @@ function selectorText($root: ReturnType<typeof load>, spec: TenderSelectorSpec, 
   }
   const selector = spec.selector || "";
   const base = selector
-    ? (item.find(selector).first().length
-        ? item.find(selector).first()
-        : $root(item).find(selector).first())
+    ? item.find(selector).first().length
+      ? item.find(selector).first()
+      : $root(item).find(selector).first()
     : item;
   const attr = (spec.attr || "text").trim();
   let value = "";
@@ -162,7 +170,11 @@ function selectorText($root: ReturnType<typeof load>, spec: TenderSelectorSpec, 
   return value;
 }
 
-function selectorHref($root: ReturnType<typeof load>, spec: TenderSelectorSpec, item: any) {
+function selectorHref(
+  $root: ReturnType<typeof load>,
+  spec: TenderSelectorSpec,
+  item: any,
+) {
   if (!spec) return "";
   if (typeof spec === "string") {
     const found = item.find(spec).first();
@@ -170,12 +182,13 @@ function selectorHref($root: ReturnType<typeof load>, spec: TenderSelectorSpec, 
   }
   const selector = spec.selector || "";
   const base = selector
-    ? (item.find(selector).first().length
-        ? item.find(selector).first()
-        : $root(item).find(selector).first())
+    ? item.find(selector).first().length
+      ? item.find(selector).first()
+      : $root(item).find(selector).first()
     : item;
   const attr = (spec.attr || "href").trim();
-  if (attr === "href" || attr === "text") return String(base.attr("href") || "").trim();
+  if (attr === "href" || attr === "text")
+    return String(base.attr("href") || "").trim();
   return String(base.attr(attr) || "").trim();
 }
 
@@ -202,15 +215,25 @@ export function extractTenderItems(
     const href = selectorHref($, selectors.link, item);
     const url = toAbsolute(href, pageUrl) || pageUrl;
     const dateText = selectorText($, selectors.date, item, scopeText);
-    const published = dateText ? parseDateText(dateText) : parseDateText(scopeText);
+    const published = dateText
+      ? parseDateText(dateText)
+      : parseDateText(scopeText);
     const pdfHref = selectorHref($, selectors.pdf, item);
     const pdfUrl = pdfHref ? toAbsolute(pdfHref, pageUrl) : null;
-    const text = clean(`${source.company} — ${title || scopeText.slice(0, 160)}`);
+    const text = clean(
+      `${source.company} — ${title || scopeText.slice(0, 160)}`,
+    );
     const key = `${title}|${url}`;
     if (seen.has(key)) return;
     seen.add(key);
     if (!title && url === pageUrl && !scopeText) return;
-    items.push({ title: title || scopeText.slice(0, 160), url, text, published, pdfUrl });
+    items.push({
+      title: title || scopeText.slice(0, 160),
+      url,
+      text,
+      published,
+      pdfUrl,
+    });
   });
 
   return items.slice(0, 200);
@@ -218,9 +241,15 @@ export function extractTenderItems(
 
 export function isFreightTender(item: TenderItem) {
   const text = `${item.title} ${item.text}`.toLowerCase();
-  if (tenderKeywordsExclude.some((keyword) => text.includes(keyword.toLowerCase())))
+  if (
+    tenderKeywordsExclude.some((keyword) =>
+      text.includes(keyword.toLowerCase()),
+    )
+  )
     return false;
-  return tenderKeywordsInclude.some((keyword) => text.includes(keyword.toLowerCase()));
+  return tenderKeywordsInclude.some((keyword) =>
+    text.includes(keyword.toLowerCase()),
+  );
 }
 
 function fetchHeaders() {
@@ -233,14 +262,12 @@ function fetchHeaders() {
 
 async function fetchPage(url: string) {
   const response = await fetch(url, {
-    redirect: "follow",
+    redirect: "error",
     signal: AbortSignal.timeout(TIMEOUT_MS),
     headers: fetchHeaders(),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const body = await response.text();
-  if (body.length > 3_000_000) throw new Error("response too large");
-  return body;
+  return boundedText(response, 3000000);
 }
 
 export async function fetchTenderPage(url: string) {

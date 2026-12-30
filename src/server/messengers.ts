@@ -1,3 +1,4 @@
+import { boundedText, retryTime } from "./transport";
 import { load } from "cheerio";
 
 // Public web readers for Bale, Eitaa and Rubika. They use only the public
@@ -36,7 +37,14 @@ export type MessengerFetch = {
   backfillDone: boolean;
 };
 
-export class MessengerError extends Error {}
+export class MessengerError extends Error {
+  constructor(
+    message: string,
+    public retryAt = 0,
+  ) {
+    super(message);
+  }
+}
 
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 KashfBar/1.0";
@@ -91,7 +99,7 @@ async function fetchHtml(url: string): Promise<string> {
   let response: Response;
   try {
     response = await fetch(url, {
-      redirect: "follow",
+      redirect: "error",
       signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
       headers: {
         "User-Agent": USER_AGENT,
@@ -100,22 +108,22 @@ async function fetchHtml(url: string): Promise<string> {
       },
     });
   } catch {
-    throw new MessengerError("دریافت صفحه ناموفق بود. اتصال شبکه را بررسی کنید.");
+    throw new MessengerError(
+      "دریافت صفحه ناموفق بود. اتصال شبکه را بررسی کنید.",
+    );
   }
   if (response.status === 429) {
     const retry = response.headers.get("retry-after");
     throw new MessengerError(
-      `سرویس محدودیت نرخ اعلام کرد${retry ? ` (${retry} ثانیه)` : ""}؛ بررسی بعدی به تعویق افتاد.`,
+      "سرویس محدودیت نرخ اعلام کرد؛ بررسی بعدی به تعویق افتاد.",
+      retryTime(retry),
     );
   }
   if (response.status === 404)
     throw new MessengerError("صفحهٔ کانال پیدا نشد (HTTP 404).");
   if (!response.ok)
     throw new MessengerError(`دریافت ناموفق (HTTP ${response.status}).`);
-  const body = await response.text();
-  if (body.length > 2_500_000)
-    throw new MessengerError("اندازهٔ پاسخ بیش از حد مجاز است.");
-  return body;
+  return boundedText(response);
 }
 
 function visibleText(html: string, selector: string) {
@@ -135,7 +143,9 @@ export function parseBaleProfile(html: string): ChannelProfile | null {
   const member = body.match(
     /([\d۰-۹٠-٩][\d۰-۹٠-٩.,٬]*\s*(?:هزار|میلیون|K|M)?)\s*عضو/,
   );
-  const description = clean($('meta[name="description"]').attr("content") || "");
+  const description = clean(
+    $('meta[name="description"]').attr("content") || "",
+  );
   const avatar =
     $("img")
       .map((_, node) => $(node).attr("src") || "")
@@ -267,7 +277,9 @@ export function parseEitaaPage(html: string, username: string): ParsedPage {
         .map((__, photo) => {
           const element = $(photo);
           const style = element.attr("style") || "";
-          const fromStyle = style.match(/background-image:\s*url\(['"]?([^'")]+)/i);
+          const fromStyle = style.match(
+            /background-image:\s*url\(['"]?([^'")]+)/i,
+          );
           return element.attr("href")?.startsWith("http")
             ? element.attr("href")!
             : fromStyle?.[1] || "";
@@ -275,7 +287,8 @@ export function parseEitaaPage(html: string, username: string): ParsedPage {
         .get()
         .filter((src) => src.startsWith("http")),
     );
-    const video = block.find("video, .etme_widget_message_video_wrap").length > 0;
+    const video =
+      block.find("video, .etme_widget_message_video_wrap").length > 0;
     const links = unique(
       textNode
         .find("a[href]")
@@ -295,7 +308,9 @@ export function parseEitaaPage(html: string, username: string): ParsedPage {
       links,
       hashtags: hashtagsOf(text),
       views: parseCount(viewsText),
-      author: clean(block.find(".etme_widget_message_author").first().text()) || rawTitle,
+      author:
+        clean(block.find(".etme_widget_message_author").first().text()) ||
+        rawTitle,
       edited: false,
     });
   });
@@ -306,7 +321,9 @@ export function parseEitaaPage(html: string, username: string): ParsedPage {
 export async function fetchEitaaPage(
   username: string,
   before?: number | null,
-): Promise<ParsedPage & { hi: number | null; lo: number | null; before: number | null }> {
+): Promise<
+  ParsedPage & { hi: number | null; lo: number | null; before: number | null }
+> {
   const url =
     `${BASE.eitaa}/${encodeURIComponent(username)}` +
     (before ? `?before=${before}` : "");
@@ -325,7 +342,8 @@ export async function fetchEitaaPage(
 // ---------------------------------------------------------------- Rubika
 export function parseRubikaProfile(html: string): ChannelProfile | null {
   const $ = load(html);
-  const title = clean($(".user-title").first().text()) || visibleText(html, ".l-title");
+  const title =
+    clean($(".user-title").first().text()) || visibleText(html, ".l-title");
   if (!title) return null;
   const subscribers = parseCount($(".user-last-message").first().text());
   const description = clean($(".l-desc").first().text()).slice(0, 500);
@@ -338,7 +356,9 @@ export function parseRubikaProfile(html: string): ChannelProfile | null {
 }
 
 export async function fetchRubika(username: string): Promise<MessengerFetch> {
-  const html = await fetchHtml(`${BASE.rubika}/${encodeURIComponent(username)}`);
+  const html = await fetchHtml(
+    `${BASE.rubika}/${encodeURIComponent(username)}`,
+  );
   const profile = parseRubikaProfile(html);
   if (!profile)
     throw new MessengerError(

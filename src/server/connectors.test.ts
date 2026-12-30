@@ -270,6 +270,13 @@ describe("opportunity qualification", () => {
           `<item><guid>${i}</guid><title>${title}</title><link>${url}</link><pubDate>${new Date(now + i * 1000).toISOString()}</pubDate></item>`,
       )
       .join("")}</channel></rss>`;
+    const notices = parseConnector(
+      rss,
+      body.replace(listing + " لغو شد", "لغو شد " + listing),
+      now,
+    );
+    expect(notices).toHaveLength(2);
+    expect(notices[1].updateOnly).toBeFalsy();
     const rows = parseConnector(rss, body, now).map((entry) => ({
       ...record,
       ...entry,
@@ -334,4 +341,23 @@ describe("opportunity qualification", () => {
     expect(new Set(entries.map((entry) => entry.id)).size).toBe(2);
     expect(entries.every((entry) => entry.publicationEstimated)).toBe(true);
   });
+});
+
+it("imports quoted partner CSV data and respects cache validators", async () => {
+  const source = feed("csv");
+  const csv =
+    'id,url,title,weight_tons,published\n1,/loads/1,"' +
+    text +
+    ', بار",20,' +
+    new Date().toISOString();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(csv, { headers: { etag: '"1"' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 304 }));
+  vi.stubGlobal("fetch", fetch);
+  const { pollConnector } = await import("./connectors");
+  const result = await pollConnector(source);
+  expect(result.rows[0].text).toContain("20 تن");
+  expect((await pollConnector(source, result.validators)).unchanged).toBe(true);
+  expect(fetch.mock.calls[1][1].headers["If-None-Match"]).toBe('"1"');
 });

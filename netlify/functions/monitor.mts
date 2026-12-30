@@ -1,7 +1,7 @@
-import { synchronize } from "../../src/server/monitor";
+import { schedule } from "../../src/server/monitor";
 
 export default async () => {
-  await synchronize(undefined, true);
+  await schedule();
 };
 
 export const config = { schedule: "*/5 * * * *" };
