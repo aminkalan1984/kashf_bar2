@@ -102,7 +102,7 @@ const tenders: Feed[] = [
   id: "feed:wp-" + key,
   name: "فراخوان حمل • " + name,
   kind: "wp-tenders",
-  enabled: false,
+  enabled: true,
   url:
     "https://" +
     host +
@@ -142,6 +142,7 @@ export function connectorMetadata(source: Connector) {
         : "خوراک و تابلوی بار";
   return {
     id: source.id,
+    defaultsVersion: tenders.some((feed) => feed === source) ? 1 : null,
     name: source.name,
     section,
     category: source.kind.toUpperCase(),

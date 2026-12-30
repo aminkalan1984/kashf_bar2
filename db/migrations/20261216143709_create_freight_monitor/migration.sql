@@ -1,4 +1,4 @@
-CREATE TABLE "freight_events" (
+CREATE TABLE IF NOT EXISTS "freight_events" (
 	"id" serial PRIMARY KEY,
 	"message" text NOT NULL,
 	"at" bigint NOT NULL,
@@ -6,7 +6,7 @@ CREATE TABLE "freight_events" (
 	"detail" text NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "messages" (
+CREATE TABLE IF NOT EXISTS "messages" (
 	"id" text PRIMARY KEY,
 	"source" text NOT NULL,
 	"text" text NOT NULL,
@@ -19,7 +19,7 @@ CREATE TABLE "messages" (
 	"note" text DEFAULT '' NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "sources" (
+CREATE TABLE IF NOT EXISTS "sources" (
 	"id" text PRIMARY KEY,
 	"name" text NOT NULL,
 	"enabled" boolean DEFAULT false NOT NULL,
@@ -29,5 +29,5 @@ CREATE TABLE "sources" (
 	"count" integer DEFAULT 0 NOT NULL
 );
 --> statement-breakpoint
-CREATE INDEX "history_idx" ON "freight_events" ("message");--> statement-breakpoint
-CREATE INDEX "publication_idx" ON "messages" ("published");
+CREATE INDEX IF NOT EXISTS "history_idx" ON "freight_events" ("message");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "publication_idx" ON "messages" ("published");

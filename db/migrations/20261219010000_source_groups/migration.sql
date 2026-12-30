@@ -1,0 +1,1 @@
+ALTER TABLE "sources" ADD COLUMN IF NOT EXISTS "group_name" text DEFAULT '' NOT NULL;

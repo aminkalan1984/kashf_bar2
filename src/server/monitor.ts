@@ -133,7 +133,13 @@ const USER_AGENT =
 type CollectOptions = { latestOnly?: boolean };
 
 let ready: Promise<void> | null = null;
-let startupStarted = false;
+let startupTask: Promise<void> | undefined;
+let stopping = false;
+
+export async function stopStartupSync() {
+  stopping = true;
+  await startupTask;
+}
 
 /** Errors that mean the public web preview can never be read. */
 export function permanentTelegramError(message: string) {
@@ -213,6 +219,18 @@ async function setup() {
   for (const row of defaults) {
     const current = previous.get(row.id);
     if (!current) continue;
+    // Upgrade unused built-ins once. Preserve later pauses and custom feeds.
+    if (row.defaultsVersion && current.defaultsVersion == null) {
+      await db
+        .update(sources)
+        .set({
+          defaultsVersion: row.defaultsVersion,
+          enabled: sql`${sources.enabled} OR ${sources.checked} IS NULL`,
+        })
+        .where(
+          and(eq(sources.id, row.id), sql`${sources.defaultsVersion} IS NULL`),
+        );
+    }
     const metadata = {
       name: row.name,
       section: row.section ?? "",
@@ -256,11 +274,11 @@ export async function initialize(startup = true) {
   await ready;
   if (
     startup &&
-    !startupStarted &&
+    !stopping &&
+    !startupTask &&
     process.env.KASHF_SKIP_STARTUP_SYNC !== "1"
   ) {
-    startupStarted = true;
-    void runStartupSync()
+    startupTask = runStartupSync()
       .then((result) => {
         console.log(
           `Startup sync: checked ${result.checked} of ${result.channels} channels, ${result.errors} errors, ${result.count} new or changed posts.`,
@@ -1578,7 +1596,7 @@ export async function runStartupSync(): Promise<StartupSyncResult> {
   ) {
     let next = 0;
     async function worker() {
-      while (next < list.length) {
+      while (!stopping && next < list.length) {
         const source = list[next++];
         if (!source) break;
         const lease = await claim(source.id);

@@ -19,6 +19,7 @@ export const sources = pgTable("sources", {
   id: text().primaryKey(),
   name: text().notNull(),
   enabled: boolean().notNull().default(false),
+  defaultsVersion: integer("defaults_version"),
   checked: millis("checked"),
   due: millis("due").notNull().default(0),
   error: text().notNull().default(""),

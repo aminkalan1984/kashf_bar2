@@ -15,9 +15,14 @@ export default defineConfig({
   webServer: {
     env: {
       KASHF_SKIP_STARTUP_SYNC: "1",
-      LOCAL_DB_DIR: mkdtempSync(join(tmpdir(), "kashf-browser-")),
+      KASHF_SCHEDULER: "0",
+      DATABASE_URL: process.env.KASHF_TEST_DATABASE_URL || "",
+      PGLITE_DIR: mkdtempSync(join(tmpdir(), "kashf-browser-")),
+      LOCAL_DB_DIR: "",
+      HOST: "127.0.0.1",
+      PORT: "4403",
     },
-    command: "npm run preview -- --host 127.0.0.1 --port 4403 --strictPort",
+    command: "npm start",
     url: "http://127.0.0.1:4403",
     reuseExistingServer: false,
   },

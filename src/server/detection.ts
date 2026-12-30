@@ -175,18 +175,35 @@ export function isTransportNotice(title: string) {
 // Only expiry of participation or bid submission closes procurement.
 // Questions and other intermediate stages can finish while bidding is open.
 function deadlineEnded(text: string) {
+  const conditional =
+    /(?<!\p{L})(?:اگر|چنانچه|در صورت(?:ی ?که)?|در فرض|هرگاه|به شرط|مشروط به)(?!\p{L})/u;
+  return text.split(/[.؛;!؟?]/).some((sentence) => {
+    // Commas separate stages, but can also split a condition from its result.
+    const condition = sentence.search(conditional);
+    if (condition < 0) return submissionEnded(sentence);
+    const statement = sentence.slice(0, condition);
+    // A separate instruction about appeals does not qualify a stated expiry.
+    const instructions = sentence.slice(condition);
+    return (
+      /[،,]\s*(?:و\s+)?$/.test(statement) &&
+      /^(?:اگر|چنانچه|در صورت(?:ی ?که)?) (?:اعتراض|پرسش|سوال|ابهام|شکایت)(?:ی)? دارید[،, ]+/.test(
+        instructions,
+      ) &&
+      submissionEnded(statement)
+    );
+  });
+}
+
+function submissionEnded(text: string) {
   const completed =
     /(?:به پایان رسید|تمام شد|پایان یافت|منقضی شد|سپری شد)(?:ه(?: است)?)?(?!\p{L})/u;
-  const conditional =
-    /(?:^| )(?:اگر|چنانچه|در صورتی که|در صورتیکه|در فرض|هرگاه|به شرط)(?: |$)/;
   const submission =
     /^(?:ارسال|تحویل|تسلیم|ارائه|ثبت|دریافت|بارگذاری|اپلود) (?:پاکت|پیشنهاد|اسناد مناقصه|مدارک شرکت)/;
-  for (const clause of text.split(/[.؛!؟،,]/)) {
+  for (const clause of text.split(/[،,]/)) {
     if (!clause.includes("مهلت")) continue;
     const end = clause.search(completed);
     if (end < 0) continue;
     const before = clause.slice(0, end);
-    if (conditional.test(before)) continue;
     const start = before.lastIndexOf("مهلت ");
     if (start < 0 || end - start > 100) continue;
     const stage = before.slice(start + "مهلت ".length).trim();
@@ -197,7 +214,7 @@ function deadlineEnded(text: string) {
   return false;
 }
 
-export const rulesVersion = 3;
+export const rulesVersion = 4;
 
 const closure =
   /لغو شد|منتفی|بار ?گیری شد|بار رفت|اعلام وصول|بار بسته|تکمیل شد|ماشین گرفت|پیدا شد|رزرو شد|بار نداریم|حمل شد|کنسل|تامین شد|نیاز ندار|نیازی نیست|بار برداشته شد|انجام شد|ارسال شد|بار داده شد|تکمیل ظرفیت|بار تمام شد|cancel(?:l)?ed|load taken|booked|تم الالغاء|груз снят/;

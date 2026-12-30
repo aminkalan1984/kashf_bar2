@@ -1,18 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { and, desc, eq, getTableColumns, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "../../db/index";
+import { db, openDatabase, saveLocalDatabase } from "../../db/index";
 import {
   channelPosts,
-  jobs,
-  attempts,
   labels,
   events,
   messages,
   sources,
   telegramPosts,
 } from "../../db/schema";
-import { persistLocalRows } from "../../db/snapshot";
 import { day, isAmbiguousTelegram } from "../lib/freight";
 import { discoverSources } from "../server/discovery";
 import { connectors } from "../server/connectors";
@@ -245,57 +242,6 @@ const json = (value: unknown, status = 200) =>
     status,
     headers: { "Cache-Control": "private, no-store" },
   });
-
-function toDbRows<T extends object>(
-  table: Parameters<typeof getTableColumns>[0],
-  rows: T[],
-) {
-  const columns = getTableColumns(table);
-  return rows.map((row) => {
-    const record = row as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const [property, column] of Object.entries(columns))
-      out[column.name] = record[property];
-    return out;
-  });
-}
-
-async function saveLocalDatabase() {
-  if (process.env.KASHF_LOCAL_DB !== "1") return;
-  try {
-    const [
-      sourceRows,
-      messageRows,
-      postRows,
-      channelRows,
-      eventRows,
-      jobRows,
-      attemptRows,
-      labelRows,
-    ] = await Promise.all([
-      db.select().from(sources),
-      db.select().from(messages),
-      db.select().from(telegramPosts),
-      db.select().from(channelPosts),
-      db.select().from(events),
-      db.select().from(jobs),
-      db.select().from(attempts),
-      db.select().from(labels),
-    ]);
-    await persistLocalRows({
-      sources: toDbRows(sources, sourceRows),
-      messages: toDbRows(messages, messageRows),
-      telegram_posts: toDbRows(telegramPosts, postRows),
-      channel_posts: toDbRows(channelPosts, channelRows),
-      freight_events: toDbRows(events, eventRows),
-      monitor_jobs: toDbRows(jobs, jobRows),
-      monitor_attempts: toDbRows(attempts, attemptRows),
-      reference_labels: toDbRows(labels, labelRows),
-    });
-  } catch (error) {
-    console.error("local database snapshot", error);
-  }
-}
 
 type WebSearchBody = Extract<z.infer<typeof command>, { action: "web-search" }>;
 type WebScanBody = Extract<z.infer<typeof command>, { action: "web-scan" }>;
@@ -1129,6 +1075,7 @@ export const Route = createFileRoute("/api/monitor")({
     handlers: {
       GET: async () => {
         try {
+          await openDatabase();
           const data = await snapshot();
           await saveLocalDatabase();
           return json(data);
@@ -1147,6 +1094,7 @@ export const Route = createFileRoute("/api/monitor")({
         if (!input.success)
           return json({ error: "دادهٔ ورودی معتبر نیست." }, 400);
         try {
+          await openDatabase();
           const data = await perform(input.data);
           if (
             !["search", "health", "partner-v1", "records"].includes(
