@@ -221,14 +221,19 @@ function qualify(
       reasons: [reason, ...info.reasons],
     };
   }
+  const notice =
+    context.source?.startsWith("feed:") &&
+    isTransportNotice(raw.split("\n", 1)[0]);
+  if (!notice) {
+    if (info.status === "closed") return result;
+    if (closure.test(text))
+      return reject("closed", "پایان یا لغو حمل گزارش شده است.");
+  }
   if (detectSpam(text).isSpam)
     return reject("other", "نشانه‌های متعدد هرزنامه در پیام وجود دارد.");
-  if (
-    context.source?.startsWith("feed:") &&
-    isTransportNotice(raw.split("\n", 1)[0])
-  ) {
+  if (notice) {
     if (
-      /لغو (?:آگهی |اگهی )?(?:مناقصه|فراخوان)|تجدید نشد|لغو شد(?!ه)|ابطال|پایان مهلت|اتمام مهلت|منقضی شد|کنسل شد/.test(
+      /لغو (?:آگهی |اگهی )?(?:مناقصه|فراخوان)|لغو شد|ابطال (?:مناقصه|فراخوان)|مهلت.{0,25}(?:به پایان رسید|تمام شد|پایان یافت)|منقضی شد|کنسل شد/.test(
         text,
       )
     )
@@ -240,9 +245,6 @@ function qualify(
       "فراخوان حمل شناسایی شد. مهلت و شرایط شرکت را در آگهی اصلی بررسی کنید.",
     );
   }
-  if (info.status === "closed") return result;
-  if (closure.test(text))
-    return reject("closed", "پایان یا لغو حمل گزارش شده است.");
   if (capacity.test(text))
     return reject("other", "عرضهٔ ناوگان یا بارخواهی راننده");
   if (promotion.test(text))
@@ -452,7 +454,13 @@ export function analyze(
   if (news) {
     status = "signal";
     reasons.push("خبر اقتصادی نشانهٔ بازار است، نه سفارش حمل.");
-  } else if (closed || powered?.closed) {
+  } else if (
+    (closed || powered?.closed) &&
+    !(
+      context.source?.startsWith("feed:") &&
+      isTransportNotice(raw.split("\n", 1)[0])
+    )
+  ) {
     status = "closed";
     reasons.push("عبارت لغو یا اتمام بار یافت شد.");
   } else if (
