@@ -185,8 +185,8 @@ function deadlineEnded(text: string) {
     // A separate instruction about appeals does not qualify a stated expiry.
     const instructions = sentence.slice(condition);
     return (
-      /[،,]\s*$/.test(statement) &&
-      /^(?:اگر|چنانچه|در صورت(?:ی ?که)?) (?:اعتراض|پرسش|سوال|ابهام|شکایت)/.test(
+      /[،,]\s*(?:و\s+)?$/.test(statement) &&
+      /^(?:اگر|چنانچه|در صورت(?:ی ?که)?) (?:اعتراض|پرسش|سوال|ابهام|شکایت)(?:ی)? دارید[،, ]+/.test(
         instructions,
       ) &&
       submissionEnded(statement)
