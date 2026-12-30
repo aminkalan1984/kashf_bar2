@@ -2,6 +2,11 @@ export { default } from "@tanstack/react-start/server-entry";
 import { openDatabase, closeDatabase } from "../db/index";
 import { initialize, schedule, stopStartupSync, work } from "./server/monitor";
 
+export async function stopMonitoring(active?: Promise<void>) {
+  await Promise.all([active, stopStartupSync()]);
+  await closeDatabase();
+}
+
 // One timer per process. Database leases arbitrate between server replicas.
 export async function startMonitoring() {
   await openDatabase();
@@ -31,7 +36,6 @@ export async function startMonitoring() {
   }
   return async () => {
     clearInterval(timer);
-    await Promise.all([active, stopStartupSync()]);
-    await closeDatabase();
+    await stopMonitoring(active);
   };
 }
