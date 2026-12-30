@@ -405,10 +405,14 @@ describe("structured internet demand", () => {
         rows[0],
       ).status,
     ).toBe("review");
-    expect(
-      analyze(rows[0].text + "\nمناقصه لغو شد", now, false, null, rows[0])
-        .status,
-    ).toBe("closed");
+    for (const phrase of [
+      "مناقصه لغو شد",
+      "مناقصه منتفی است",
+      "فراخوان باطل گردید",
+    ])
+      expect(
+        analyze(rows[0].text + "\n" + phrase, now, false, null, rows[0]).status,
+      ).toBe("closed");
     expect(analyze(rows[0].text, now, false, null, rows[0]).expires).toBe(
       now + 31 * day,
     );
