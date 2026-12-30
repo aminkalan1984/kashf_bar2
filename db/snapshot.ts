@@ -31,27 +31,6 @@ const ORDER_BY: Record<LocalTable, string> = {
   reference_labels: "id",
 };
 
-const GLOBAL_KEY = "__kashfLocalDbExecutor";
-type GlobalWithLocalDb = typeof globalThis & {
-  [GLOBAL_KEY]?: LocalSqlExecutor;
-};
-
-export function registerLocalExecutor(executor: LocalSqlExecutor) {
-  (globalThis as GlobalWithLocalDb)[GLOBAL_KEY] = executor;
-}
-
-export function unregisterLocalExecutor() {
-  delete (globalThis as GlobalWithLocalDb)[GLOBAL_KEY];
-}
-
-export function hasLocalExecutor() {
-  return Boolean((globalThis as GlobalWithLocalDb)[GLOBAL_KEY]);
-}
-
-function localExecutor() {
-  return (globalThis as GlobalWithLocalDb)[GLOBAL_KEY];
-}
-
 /** Directory with the committed JSON data files (one file per table). */
 export function snapshotDirectory() {
   return process.env.LOCAL_DB_DIR || path.join(process.cwd(), "data", "db");
@@ -94,12 +73,8 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
  * Save all tables to data/db/*.json using a SQL executor. Used at startup and
  * shutdown by the local database plugin.
  */
-export function persistLocalSnapshot(
-  executor?: LocalSqlExecutor,
-): Promise<boolean> {
+export function persistLocalSnapshot(db: LocalSqlExecutor): Promise<boolean> {
   return enqueue(async () => {
-    const db = executor ?? localExecutor();
-    if (!db) return false;
     const tables: SnapshotTables = {};
     for (const table of LOCAL_TABLES) {
       const { rows } = await db.query<Record<string, unknown>>(
@@ -109,14 +84,6 @@ export function persistLocalSnapshot(
     }
     return writeFiles(tables);
   });
-}
-
-/**
- * Save rows that were read through the app database connection. Files are only
- * rewritten when their content changes, so repeated reads do not touch disk.
- */
-export function persistLocalRows(tables: SnapshotTables): Promise<boolean> {
-  return enqueue(() => writeFiles(tables));
 }
 
 async function writeFiles(tables: SnapshotTables) {
@@ -159,12 +126,10 @@ async function writeFiles(tables: SnapshotTables) {
  * Load data/db/*.json into an empty local database after migrations run.
  * Existing rows are kept; import is skipped when the database already has data.
  */
-export async function restoreLocalSnapshot(): Promise<{
+export async function restoreLocalSnapshot(db: LocalSqlExecutor): Promise<{
   restored: number;
   tables: Record<string, number>;
 }> {
-  const db = localExecutor();
-  if (!db) return { restored: 0, tables: {} };
   const existing = await db.query<{ count: number | string | bigint }>(
     `select count(*)::int as count from "sources"`,
   );
@@ -177,7 +142,8 @@ export async function restoreLocalSnapshot(): Promise<{
     let raw: string;
     try {
       raw = await readFile(path.join(directory, `${table}.json`), "utf8");
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       continue;
     }
     let rows: unknown;
@@ -214,15 +180,13 @@ export async function restoreLocalSnapshot(): Promise<{
     tables[table] = rows.length;
   }
   if (restored > 0) {
-    await db
-      .query(
-        `select setval(
+    await db.query(
+      `select setval(
            pg_get_serial_sequence('freight_events', 'id'),
            coalesce((select max(id) from "freight_events"), 1),
            exists(select 1 from "freight_events")
          )`,
-      )
-      .catch(() => {});
+    );
   }
   return { restored, tables };
 }

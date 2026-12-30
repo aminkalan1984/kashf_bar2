@@ -1,4 +1,4 @@
-CREATE TABLE monitor_jobs (
+CREATE TABLE IF NOT EXISTS monitor_jobs (
   source text PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
   state text NOT NULL DEFAULT 'queued',
   available bigint NOT NULL,
@@ -10,8 +10,8 @@ CREATE TABLE monitor_jobs (
   validators jsonb,
   last_start bigint
 );
-CREATE INDEX monitor_due ON monitor_jobs(state, available);
-CREATE TABLE monitor_attempts (
+CREATE INDEX IF NOT EXISTS monitor_due ON monitor_jobs(state, available);
+CREATE TABLE IF NOT EXISTS monitor_attempts (
   token text PRIMARY KEY,
   source text NOT NULL,
   started bigint NOT NULL,
@@ -21,9 +21,9 @@ CREATE TABLE monitor_attempts (
   processed integer NOT NULL DEFAULT 0,
   version integer NOT NULL
 );
-CREATE INDEX attempt_history ON monitor_attempts(source, started DESC);
-CREATE INDEX messages_source_date ON messages(source, published DESC, id);
-CREATE TABLE reference_labels (
+CREATE INDEX IF NOT EXISTS attempt_history ON monitor_attempts(source, started DESC);
+CREATE INDEX IF NOT EXISTS messages_source_date ON messages(source, published DESC, id);
+CREATE TABLE IF NOT EXISTS reference_labels (
   id text PRIMARY KEY,
   message text NOT NULL,
   source text NOT NULL,
@@ -32,6 +32,6 @@ CREATE TABLE reference_labels (
   actual text NOT NULL,
   version integer NOT NULL
 );
-CREATE INDEX labels_by_source ON reference_labels(source, version, reviewed);
-ALTER TABLE messages ADD COLUMN first_seen bigint, ADD COLUMN last_seen bigint;
-CREATE INDEX messages_cursor ON messages(published,id);
+CREATE INDEX IF NOT EXISTS labels_by_source ON reference_labels(source, version, reviewed);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS first_seen bigint, ADD COLUMN IF NOT EXISTS last_seen bigint;
+CREATE INDEX IF NOT EXISTS messages_cursor ON messages(published,id);

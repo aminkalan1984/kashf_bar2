@@ -27,7 +27,7 @@ There are no date filters, backend queries, accounts, exports, stored data, or r
 
 ## Shared structure and development
 
-TanStack Start and React 19 use file routes in `src/routes/`, `src/router.tsx`, and the generated `src/routeTree.gen.ts`. `vite.config.ts` runs Tailwind, the Netlify adapter, Start, and React plugins. Check package.json for pinned versions. TypeScript remains on 6 because the Netlify adapter's build tooling uses compiler APIs absent from TypeScript 7.
+TanStack Start and React 19 use file routes in `src/routes/`, `src/router.tsx`, and the generated `src/routeTree.gen.ts`. `vite.config.ts` runs Tailwind, Start, and React plugins. Check package.json for pinned versions.
 
 Set `siteName` and `siteDescription` in `src/routes/__root.tsx`; these populate page/social metadata and describe the sample analytics dashboard. Global CSS is `src/styles.css`. Public files are copied from `public/` into the client output.
 
@@ -47,10 +47,10 @@ npm run preview -- --host 127.0.0.1
 
 The build does not type-check. Run dev/build once before typecheck to generate route types. Unit/component tests cover summary formulas, replacement data, loading, error/retry, empty and partial data, zero orders, tables, and cancellation. Component tests mock chart wrappers; Playwright tests use the production build and real charts, check painted canvas pixels at mobile/desktop widths, open tables with the keyboard, and check layout and browser errors. Build before test:browser; it starts its own local preview. PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH can select an existing Chromium binary. CI installs Chromium with its system dependencies and runs both suites.
 
-`netlify.toml` builds with vite build, publishes `dist/client`, and configures the development proxy on 8888 to Vite on 3000. From the repository root, run `npm run smoke -- dashboard` to build and check the server-rendered page. Smoke does not exercise client charts, so also run test:browser. No deployment or live data connection is needed for these checks.
+`npm run build` creates the client and server bundles. `npm start` runs the production Node.js server, scheduler and worker. The browser tests exercise the production server with an isolated database.
 
 Loaders run on the server and during client navigation. Use server functions for secrets or server-only work, with runtime `.validator(...)` input validation. Use typed Link destinations/params, and use notFound() for missing records when implementing proper 404 behavior. Browser APIs belong in effects/event handlers, never an SSR render or initial state initializer.
 
 Refresh compatible dependencies and remove unused/duplicate entries when implementing template changes. Check peer requirements and the installed APIs; don't force incompatible major versions. Preserve appearance and working behavior while fixing a specific issue. Do not add persistence, authentication, or external services unless the requested feature needs them.
 
-Shared framework skill source lives under `frameworks/tanstack-start-react/.claude/skills` in this repository, separate from the standalone starter. Consult the named framework/Netlify skills when available in a generated project; do not assume a starter already contains a .claude directory.
+Shared framework skill source lives under `frameworks/tanstack-start-react/.claude/skills` in this repository, separate from the standalone starter. Consult the named framework skills when available in a generated project; do not assume a starter already contains a .claude directory.

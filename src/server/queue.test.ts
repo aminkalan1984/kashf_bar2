@@ -1,34 +1,31 @@
 // @vitest-environment node
-import { db } from "../../db/index";
-import { NetlifyDB } from "@netlify/database-dev";
-import { resolve } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { db, openDatabase, closeDatabase } from "../../db/index";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, afterAll, it, expect, vi } from "vitest";
 import { enqueue, claim, finish } from "./queue";
 
-const local = new NetlifyDB({ logger: () => {} });
+let local: PGlite;
+let directory: string;
 beforeAll(async () => {
-  const url = await local.start();
-  await local.applyMigrations(resolve("netlify/database/migrations"));
-  const server = (
-    local as unknown as { server: { address(): { address: string } } }
-  ).server.address();
-  const host = server.address;
-  vi.stubEnv(
-    "NETLIFY_DB_URL",
-    url.replace(
-      "@localhost:",
-      "@" + (host.includes(":") ? "[" + host + "]" : host) + ":",
-    ),
-  );
-  vi.stubEnv("NETLIFY_DB_DRIVER", "server");
+  directory = await mkdtemp(join(tmpdir(), "kashf-queue-"));
+  vi.stubEnv("DATABASE_URL", undefined);
+  vi.stubEnv("PGLITE_DIR", undefined);
+  vi.stubEnv("LOCAL_DB_DIR", directory);
+  await openDatabase();
+  if (!(db.$client instanceof PGlite))
+    throw new Error("Expected local database");
+  local = db.$client;
   await local.exec(
     "insert into sources(id,name,enabled) values ('feed:test','test',true)",
   );
 }, 30000);
 afterAll(async () => {
-  await (db.$client as { end(): Promise<void> }).end();
+  await closeDatabase();
   vi.unstubAllEnvs();
-  await local.stop();
+  await rm(directory, { recursive: true, force: true });
 });
 it("recovers expired jobs, fences stale workers and limits pilot attempts", async () => {
   const id = "feed:test";
@@ -99,9 +96,14 @@ it("processes only the three configured pilot fixtures via scheduler and worker"
       },
     ]),
   );
-  await local.exec(
-    "insert into sources(id,name,enabled,backfill_done,hi_mark,lo_mark) values ('tg:testbar','test',true,true,4,1),('eitaa:testeitaa','test',true,true,4,1)",
-  );
+  await local.exec(`
+    insert into sources(id,name,enabled,backfill_done,hi_mark,lo_mark)
+      values ('tg:testbar','test',true,true,4,1),('eitaa:testeitaa','test',true,true,4,1);
+    insert into sources(id,name,enabled,checked,defaults_version)
+      values ('feed:wp-oxinsteel','unused',false,null,null),
+             ('feed:wp-chilan','paused',false,100,null),
+             ('feed:wp-nahavand','paused after upgrade',false,null,1);
+  `);
   const published = new Date().toISOString();
   const text = "اعلام بار از اصفهان به بندرعباس ۲۰ تن میلگرد نیازمند کامیون";
   const fetch = vi.fn(async (url: string) => {
@@ -121,6 +123,17 @@ it("processes only the three configured pilot fixtures via scheduler and worker"
   try {
     await schedule();
     await schedule();
+    expect(
+      (
+        await local.query(
+          "select id,enabled from sources where id like 'feed:wp-%' order by id",
+        )
+      ).rows,
+    ).toEqual([
+      { id: "feed:wp-chilan", enabled: false },
+      { id: "feed:wp-nahavand", enabled: false },
+      { id: "feed:wp-oxinsteel", enabled: true },
+    ]);
     expect(await work()).toEqual({ checked: 3, errors: 0, count: 3 });
     expect(await work()).toEqual({ checked: 0, errors: 0, count: 0 });
     expect(fetch).toHaveBeenCalledTimes(3);

@@ -363,11 +363,11 @@ it("imports quoted partner CSV data and respects cache validators", async () => 
 });
 
 describe("structured internet demand", () => {
-  it("registers optional public sources and separates procurement from active loads", () => {
+  it("enables public sources and separates procurement from active loads", () => {
     const builtins = connectors("").filter(
       (source) => source.kind === "wp-tenders",
     );
-    expect(builtins.map((row) => row.enabled)).toEqual([false, false, false]);
+    expect(builtins.map((row) => row.enabled)).toEqual([true, true, true]);
     const post = {
       id: 21,
       link: url,
@@ -417,6 +417,17 @@ describe("structured internet demand", () => {
       ).status,
     ).toBe("review");
     for (const phrase of [
+      "اگر طبق تقویم، مهلت تحویل پیشنهادها پایان یافت، تماس بگیرید",
+      "چنانچه طبق اطلاعیه, مهلت ارسال پیشنهاد به پایان رسیده است، اقدام کنید",
+      "مهلت ارسال پیشنهادها به پایان رسید اگر تمدید نشده باشد",
+      "مهلت ارسال پیشنهاد پایان یافت، مشروط به اینکه تمدید نشود",
+      "در صورتی که، مهلت شرکت در مناقصه تمام شد، اعتراض کنید",
+    ])
+      expect(
+        analyze(rows[0].text + "\n" + phrase, now, false, null, rows[0]).status,
+      ).toBe("review");
+    for (const phrase of [
+      "اگر پرسشی دارید تماس بگیرید. مهلت ارسال پیشنهاد پایان یافت",
       "مناقصه لغو شد",
       "مناقصه منتفی است",
       "فراخوان باطل گردید",
