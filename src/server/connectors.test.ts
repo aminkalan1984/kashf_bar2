@@ -417,6 +417,8 @@ describe("structured internet demand", () => {
     const items = [
       request,
       { ...request, url: url + "#2", "@type": ["https://schema.org/Demand"] },
+      { ...request, identifier: { value: 0 } },
+      { ...request, identifier: 42 },
       { ...request, "@type": "Offer" },
       { ...request, datePublished: null },
       { ...request, validThrough: "invalid" },
@@ -435,7 +437,8 @@ describe("structured internet demand", () => {
       JSON.stringify(graph) +
       "</script>";
     const rows = parseConnector(feed("jsonld"), body, now);
-    expect(rows.map((row) => row.url)).toEqual([url, url + "#2"]);
+    expect(rows.map((row) => row.url)).toEqual([url, url + "#2", url, url]);
+    expect(new Set(rows.map((row) => row.id)).size).toBe(4);
     expect(rows[0].id).not.toEqual(rows[1].id);
     const analysis = analyze(rows[0].text, now, false, null, rows[0]);
     expect(analysis).toMatchObject({

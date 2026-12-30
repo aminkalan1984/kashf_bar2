@@ -49,6 +49,10 @@ function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [value];
 }
 
+function identifierValue(value: unknown) {
+  return Number.isSafeInteger(value) ? String(value) : str(value);
+}
+
 function schemaType(row: Record<string, unknown>, type: string) {
   return list(row["@type"]).some(
     (value) => str(value).replace(/^https?:\/\/schema\.org\//, "") === type,
@@ -90,8 +94,8 @@ export function demands(body: string): Post[] | null {
         .map(plain)
         .join("\n");
       const identifier =
-        str(row.identifier) ||
-        str(object(row.identifier).value) ||
+        identifierValue(row.identifier) ||
+        identifierValue(object(row.identifier).value) ||
         str(row["@id"]);
       posts.push({
         id: identifier || (url.includes("#") ? url : undefined),
