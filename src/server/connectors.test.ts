@@ -398,7 +398,8 @@ describe("structured internet demand", () => {
     expect(rows[0].text).not.toContain("ignore");
     expect(
       analyze(
-        rows[0].text + "\nمدارک ارسال شده باید تا پایان مهلت کامل باشد",
+        rows[0].text +
+          "\nمدارک ارسال شده باید تا پایان مهلت کامل باشد. پیشنهاد بدون امضا باطل است.",
         now,
         false,
         null,
