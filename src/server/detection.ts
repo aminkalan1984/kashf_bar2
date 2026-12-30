@@ -181,18 +181,18 @@ function deadlineEnded(text: string) {
     /(?:^| )(?:اگر|چنانچه|در صورتی که|در صورتیکه|در فرض|هرگاه|به شرط)(?: |$)/;
   const submission =
     /^(?:ارسال|تحویل|تسلیم|ارائه|ثبت|دریافت|بارگذاری|اپلود) (?:پاکت|پیشنهاد|اسناد مناقصه|مدارک شرکت)/;
-  for (const clause of text.split(/[.؛!؟]/)) {
-    if (!clause.includes("مهلت") || conditional.test(clause)) continue;
+  for (const clause of text.split(/[.؛!؟،,]/)) {
+    if (!clause.includes("مهلت")) continue;
     const end = clause.search(completed);
     if (end < 0) continue;
     const before = clause.slice(0, end);
+    if (conditional.test(before)) continue;
     const start = before.lastIndexOf("مهلت ");
     if (start < 0 || end - start > 100) continue;
     const stage = before.slice(start + "مهلت ".length).trim();
     if (!stage || /^(?:مناقصه|فراخوان|شرکت|مشارکت|ثبت نام)(?: |$)/.test(stage))
       return true;
-    if (stage.split(/ و |، */).some((part) => submission.test(part)))
-      return true;
+    if (stage.split(" و ").some((part) => submission.test(part))) return true;
   }
   return false;
 }
